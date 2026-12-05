@@ -1,12 +1,12 @@
 {
-  "display_name": "larre",
+  "display_name": "larre骰子",
   "loading_order": 90,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

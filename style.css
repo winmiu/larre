@@ -95,18 +95,20 @@
   backdrop-filter: blur(10px);
 }
 #lr-settings-dialog:not([open]) { display: none; }
-#lr-settings-dialog.lr-window-fallback[open] { display: block; position: fixed; inset: auto; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 40011; }
-#lr-settings-dialog::backdrop { background: #241b2d55; }
+#lr-settings-dialog[open] { display: block; position: fixed; inset: auto; margin: 0; transform: none; z-index: 40011; }
 #lr-settings-dialog .lr-banner {
   position: relative; isolation: isolate; overflow: hidden; display: grid;
+  cursor: grab; user-select: none; touch-action: none;
   grid-template-columns: 1fr auto; grid-template-rows: 1fr auto; align-items: start;
   height: clamp(116px, 32vw, 144px); padding: 13px 14px 11px 18px; box-sizing: border-box;
   color: #312131; background: rgba(168, 151, 174, .60);
 }
 #lr-settings-dialog .lr-banner::before {
-  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: url('./dice-rose.jpg') center center / cover no-repeat; opacity: .79;
+  content: ''; position: absolute; inset: 0 45px 0 -32px; z-index: -1; pointer-events: none;
+  background: url('./dice-rose.jpg') right center / cover no-repeat; opacity: .79;
+  mask-image: linear-gradient(to right, black 93%, transparent);
 }
+#lr-settings-dialog .lr-banner:active { cursor: grabbing; }
 #lr-settings-dialog #lr-dialog-title {
   margin: 0; padding: 0; border: 0; color: inherit; text-shadow: none;
   font: 400 clamp(32px, 9vw, 42px)/.98 Georgia, 'Times New Roman', serif; letter-spacing: .06em;
@@ -139,7 +141,7 @@
 #lr-settings-dialog #larre-root .lr-settings { border: 0; }
 #lr-settings-dialog #larre-root .lr-settings > summary { font-size: 12px; color: #503d50; }
 #lr-settings-dialog :focus-visible { outline: 2px solid #64345e; outline-offset: -2px; }
-#larre-root .lr-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
+#larre-root .lr-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
 #larre-root .lr-tabs button {
   min-width: 0; min-height: 44px; padding: 5px 2px; margin: 0; border: 0; border-radius: 0;
   border-bottom: 2px solid transparent; color: inherit; background: transparent; font: inherit; cursor: pointer;
@@ -152,6 +154,25 @@
 #larre-root .lr-result { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; color: var(--lr-accent); }
 #larre-root .lr-result b { font: italic 36px/1.15 Georgia,serif; }
 #larre-root .lr-roll small { display: block; line-height: 1.6; font-size: 12px; }
+#larre-root #lr-home { max-height: 48vh; max-height: 48dvh; }
+#larre-root .lr-terminal-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; }
+#larre-root .lr-terminal-tools > :last-child { margin-left:auto; }
+#larre-root .lr-app-grid { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:4px 6px; margin-top:8px; }
+#larre-root .lr-app-grid button { display:grid; justify-items:center; align-content:center; gap:5px; min-height:59px; font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
+#larre-root .lr-app-grid i { display:grid; place-items:center; width:28px; height:28px; border-radius:9px; background:color-mix(in srgb,var(--lr-accent) 12%,transparent); color:var(--lr-accent); font-size:15px; }
+#larre-root .lr-app-grid button:hover, #larre-root .lr-app-grid button:focus-visible { background:color-mix(in srgb,var(--lr-accent) 8%,transparent); border-radius:8px; }
+#larre-root .lr-app-detail h3 { font-size:17px; margin:12px 0 8px; }
+#larre-root .lr-app-detail h4 { margin:10px 0 3px; }
+#larre-root .lr-app-detail p { margin:5px 0; line-height:1.55; }
+#larre-root .lr-sheet-group { border-top:1px solid var(--lr-line); padding:5px 0; }
+#larre-root .lr-sheet-group summary { cursor:pointer; padding:4px 0; }
+#larre-root .lr-table-scroll { overflow:auto; margin:.3em 0; }
+#larre-root .lr-table-scroll table { width:100%; border-collapse:collapse; font-size:12px; }
+#larre-root .lr-table-scroll :is(th,td) { min-width:3.5em; text-align:left; vertical-align:top; padding:5px; border-bottom:1px solid var(--lr-line); }
+#larre-root .lr-radio { display:grid; gap:9px; }
+#larre-root .lr-radio :is(input[type="file"],select,audio) { display:block; max-width:100%; width:100%; }
+#larre-root .lr-radio label { display:block; }
+#larre-root [hidden] { display:none !important; }
 @media (max-height: 480px) {
   #lr-settings-dialog .lr-banner { height: 92px; padding-block: 7px; }
 }

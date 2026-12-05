@@ -11,6 +11,7 @@ import { createFloatingEntry, launcherVisible, releaseLabel, saveLauncherVisible
 import { prepareCampaign, narration } from './rpg-host.js';
 import { describeTurn, attachReceipt } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
+import { setupTerminal } from './rpg-terminal.js';
 
 const MODULE_KEY = 'larre_winmiu_v1';
 const PROMPT_KEY = 'larre_winmiu_injection_v1';
@@ -78,6 +79,7 @@ const BUILT_INS = Object.freeze({
 let root = null;
 let entry = null;
 let renderCampaign = null;
+let terminal = null;
 let extensionActive = true;
 let activationRegistered = false;
 let normalizedReference = null;
@@ -831,14 +833,16 @@ function buildUI() {
     root = el('section', 'lr-root'); root.id = 'larre-root';
     root.innerHTML = `
       <details class="lr-shell">
-        <summary class="lr-title"><span aria-hidden="true">🎲</span> ${releaseLabel} <span class="lr-fold" aria-hidden="true">⌄</span></summary>
+        <summary class="lr-title"><span aria-hidden="true">🎲</span> larre骰子 <span class="lr-fold" aria-hidden="true">⌄</span></summary>
         <div class="lr-content">
           <div class="lr-tabs" role="tablist" aria-label="本局面板">
-            <button type="button" role="tab" id="lr-tab-turn" aria-selected="true" aria-controls="lr-turn">本楼结算</button>
+            <button type="button" role="tab" id="lr-tab-home" aria-selected="true" aria-controls="lr-home">本局主页</button>
+            <button type="button" role="tab" id="lr-tab-turn" aria-selected="false" aria-controls="lr-turn" tabindex="-1">本楼结算</button>
             <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
             <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
           </div>
-          <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0">
+          <section class="lr-view" id="lr-home" role="tabpanel" aria-labelledby="lr-tab-home" tabindex="0"></section>
+          <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0" hidden>
             <div id="lr-outcomes"></div><div id="lr-last"></div>
           </section>
           <section class="lr-view" id="lr-ledger" role="tabpanel" aria-labelledby="lr-tab-ledger" tabindex="0" hidden>
@@ -890,7 +894,9 @@ function buildUI() {
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
+    terminal = setupTerminal(root, context, chatKey);
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
+        refreshTerminal:terminal.refresh,
         turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
         save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},busy:floorBusy,showLog:renderRunLog});
     root.querySelector('#lr-dice-limit').addEventListener('change', e => {
@@ -992,6 +998,9 @@ export function onActivate() {
     });
     if (types.CHAT_CHANGED) ctx.eventSource.on(types.CHAT_CHANGED,chatChanged);
     if (types.CHAT_CREATED) ctx.eventSource.on(types.CHAT_CREATED,chatChanged);
+    for (const type of [types.MESSAGE_SWIPED,types.MESSAGE_DELETED,types.MESSAGE_EDITED,types.MESSAGE_SENT].filter(Boolean)) {
+        ctx.eventSource.on(type,()=>renderCampaign?.());
+    }
     if (types.SETTINGS_UPDATED) ctx.eventSource.on(types.SETTINGS_UPDATED,() => { init(); renderRows(); });
     if (types.APP_READY) ctx.eventSource.on(types.APP_READY,init);
     if (document.readyState !== 'loading') init();
@@ -1000,6 +1009,7 @@ export function onActivate() {
 export function onEnable() { extensionActive = true; onActivate(); init(); }
 export function onDisable() {
     extensionActive = false;
+    terminal?.stop();
     entry?.close();
     judgeJob?.abort(); finishPending(); clearInjection(); updateScope();
 }

@@ -15,7 +15,7 @@ function word(v, max=64) {
 }
 const keyOf=(who,field,name)=>JSON.stringify([who,field,name]);
 export function newState() {return {head:'start', entries:{}, seconds:0};}
-export function currentState(chat, end=chat.length) {
+export function currentState(chat, end=chat.length, history) {
  const state=newState();
  let player=null;
  for(let i=0;i<end;i++){
@@ -28,6 +28,7 @@ export function currentState(chat, end=chat.length) {
   for(const change of receipt.changes) state.entries[keyOf(change.who,change.field,change.name)]=change;
   state.seconds+=receipt.seconds;
   state.head=receipt.id;
+  if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
  }
  return state;
 }
@@ -45,6 +46,11 @@ function attribute(state,who,name,fallback) {
 }
 const ranges={属性:[1,100],技能:[0,8],风险:[0,5],卫生:[0,100],声望:[-100,100],关系:[-100,100],耐久:[0,100],饱食:[0,100],水分:[0,100],疲劳:[0,100],压力:[0,1000],决心:[0,100],体能:[0,10000]};
 const signed=new Set(['关系','声望','冷热']);
+Object.assign(ranges,{信任:[0,100],士气:[0,100],维护:[0,100],安全:[0,100],舒适:[0,100],载具耐久:[0,100]});
+const pressureResults = [
+ ['暂时失控','慌乱','闪回','无力','僵住','动摇'],
+ ['坚韧不屈','无畏决意','专注洞察','昂扬战意','舍己守护','沉着自持']
+];
 export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.random,pools={}}) {
  if(!plan || !Array.isArray(plan.checks) || !Array.isArray(plan.effects) || plan.checks.length>limit || plan.effects.length>36) throw Error('裁判计划格式或检定数量有误');
  const rules=enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
@@ -52,7 +58,33 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
  const before=(who,field,name)=>changes.get(keyOf(who,field,name)) ?? state.entries[keyOf(who,field,name)];
  function record(who,field,name,value,reason) { const next={who,field,name,value,reason}; changes.set(keyOf(who,field,name),next); }
  const readonly=(f,n)=>readOnly.includes(f)||readOnly.includes(n);
- for(const c of plan.checks){
+ const search=groups.has('encounter') ? plan.search : null;
+ let canLoot=false;
+ if(search){
+  const area=word(search.area), site=word(search.site);
+  canLoot=before(area,'搜索状态',site)?.value!=='已搜完';
+ }
+ const checks=[...plan.checks];
+ const seconds=plan.seconds??0;
+ if(!Number.isFinite(seconds)||seconds<0||seconds>31536000) throw Error('经过时间无效');
+ if(plan.exploration && groups.has('encounter')){
+  const {area,risk,stealth=0}=plan.exploration;
+  const place=word(area), level=Number(risk);
+  if(!Number.isFinite(level)||level<0||level>5)throw Error('区域风险超出范围');
+  const tier=level<=1?0:level<=2.5?1:level<=4?2:3;
+  const period=[12,8,4,2][tier]*3600;
+  const landmark=before(place,'驻留','累计秒数');
+  const oldRisk=before(place,'风险','区域风险')?.value;
+  const previous=landmark?.value??0, elapsed=previous+seconds;
+  const trigger=!landmark || (level>2 && Math.floor(level)>Math.floor(oldRisk??level)) || Math.floor(elapsed/period)>Math.floor(previous/period);
+  if(trigger && !checks.some(c=>c.kind==='event')){
+   if(checks.length>=limit)throw Error('区域事件需要一个空余检定位');
+   checks.push({module:'encounter',kind:'event',who:place,goal:'区域事件',basis:'新区域、驻留周期或风险升级',mod:[-5,0,3,8][tier]-whole(stealth,0,8)});
+  }
+  if(!readonly('驻留','累计秒数'))record(place,'驻留','累计秒数',elapsed,'本楼在该区域经过的剧情时间');
+  if(!readonly('风险','区域风险'))record(place,'风险','区域风险',level,'当前区域的风险等级');
+ }
+ for(const c of checks){
   if(!groups.has(c.module)) throw Error('检定使用了未启用的规则');
   const who=word(c.who), name=word(c.goal,100), basis=word(c.basis,160);
   if(!condition(c.when,rolls)){rolls.push({name,skipped:true});continue;}
@@ -91,6 +123,7 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
  }
  for(const e of plan.effects){
   if(!condition(e.when,rolls))continue;
+  if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
   const who=word(e.who), field=word(e.field,16), name=word(e.name), reason=word(e.reason,120);
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name)){notes.push(name+'由原卡记录');continue;}
@@ -110,13 +143,58 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
   record(who,field,name,value,reason);
   if(field==='经验'){const info=levelInfo(value);notes.push(who+' 等级 '+info.level+' · 本级经验 '+info.xp+' · 累计可分配属性点 '+info.points);}
   if(field==='技能经验'){notes.push(who+' '+name+' 熟练加值 +'+skillRank(value));}
+  if(field==='声望') {
+   const tier=value< -75?'死敌':value< -25?'仇视':value<25?'中立':value<75?'友善':'传奇';
+   notes.push(who+' · '+name+' 声望 '+value+'（'+tier+'）');
+  }
   if(field==='压力'){const cap=Math.max(10,40+Math.floor((attribute(state,who,'意志',10)-10)/2)*10);
-   if(value>=cap && previous<cap){const save=die(20,random)+Math.floor((attribute(state,who,'意志',10)-10)/2);notes.push(who+' 满压豁免 '+save+'/15，'+(save>=15?'稳定':'暂时失控'));if(save<15 && !readonly('状态','压力反应'))record(who,'状态','压力反应','暂时失控','压力达到上限');}
+   if(value>=cap && previous<cap){
+    const save=die(20,random)+Math.floor((attribute(state,who,'意志',10)-10)/2);
+    const face=die(6,random), passed=save>=15, result=pressureResults[Number(passed)][face-1];
+    notes.push(who+' 满压豁免 '+save+'/15 · d6='+face+' · '+result);
+    if(passed)record(who,field,name,Math.floor(cap/2),'满压豁免成功');
+    if(!readonly('状态','压力反应'))record(who,'状态','压力反应',result,'满压豁免与反应表');
+   }
    else if(value>=cap/3) notes.push(who+' 压力阶段 '+(value>=cap*2/3?2:1));
   }
  }
- const seconds=plan.seconds??0;
- if(!Number.isFinite(seconds)||seconds<0||seconds>31536000) throw Error('经过时间无效');
+ if(search && condition(search.when,rolls)){
+  if(!canLoot)notes.push(search.area+' · '+search.site+' 已搜完，本次不刷新物资。');
+  else if(!readonly('搜索状态',search.site))record(search.area,'搜索状态',search.site,'已搜完','本次完成该处搜索');
+ }
+ for(const c of changes.values()){
+  if(!['载重','动力','基地空间'].includes(c.field) || !['已用','上限'].includes(c.name)) continue;
+  const used=before(c.who,c.field,'已用')?.value, capacity=before(c.who,c.field,'上限')?.value;
+  if(typeof used==='number' && typeof capacity==='number' && used>capacity) throw Error(c.who+'的'+c.field+'超过上限');
+ }
+ if(plan.actions && groups.has('contest')){
+  if(!Array.isArray(plan.actions)||plan.actions.length>limit)throw Error('行动时间轴过长');
+  const clock=new Map(), lines=[];
+  for(const action of plan.actions){
+   if(!condition(action.when,rolls))continue;
+   const who=word(action.who), name=word(action.name), start=action.start, duration=action.duration;
+   if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0)throw Error('行动时间无效');
+   const end=Math.round((start+duration)*10)/10;
+   if(start<(clock.get(who)??0) || end>seconds+.00001)throw Error('行动冲突或超出本楼剧情时间');
+   clock.set(who,end);lines.push({who,name,end});
+   if(!readonly('行动时刻',name))record(who,'行动时刻',name,Math.round((state.seconds+end)*10)/10,'本轮动作完成');
+  }
+  for(const a of lines.sort((a,b)=>a.end-b.end))notes.push('+'+a.end+'秒 · '+a.who+' · '+a.name);
+ }
+ if(plan.training && groups.has('growth')){
+  const {who,skill,hours}=plan.training, owner=word(who), name=word(skill);
+  const duration=whole(hours,1,8760);
+  if(duration*3600>seconds)throw Error('训练时长超过本楼剧情时间');
+  if(!readonly('技能经验',name)){
+   const intelligence=attribute(state,owner,'智力',whole(plan.training.score??10,1,100));
+   const previous=before(owner,'技能经验',name)?.value??0;
+   if(previous<155){
+    const next=Math.min(155,previous+duration*Math.max(0,5+2*Math.floor((intelligence-10)/2)));
+    record(owner,'技能经验',name,next,'安全场所的主动训练');
+    notes.push(owner+' '+name+' 训练 '+duration+' 小时 · 熟练 +'+skillRank(next));
+   }
+  }
+ }
  for(const [key,label,module] of [['events','事','encounter'],['reactions','人','social']]){
   const pick=plan[key];
   if(!pick || !groups.has(module))continue;
@@ -148,7 +226,8 @@ export function describeTurn(r) {
 }
 export function attachReceipt(msg,turn) {
  if(!msg?.mes?.trim())return false;
- const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds};
+ const summary=turn.rolls.filter(r=>!r.skipped).map(r=>r.name+' · '+(r.detail || (r.success?'成功':'失败'))).concat(turn.notes).join('；');
+ const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds,summary};
  msg.extra??={};msg.extra[RECEIPT]=receipt;
  const info=msg.swipe_info?.[msg.swipe_id];if(info){info.extra??={};info.extra[RECEIPT]=receipt;}
  return true;

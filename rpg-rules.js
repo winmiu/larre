@@ -9,6 +9,12 @@ export const RULES = [
  {id:'life',label:'亲密与家庭',source:[30,38],fields:['关系','家庭','妊娠','照护','日程'],optional:true,rule:'只在本聊天主动启用后，按角色意愿与当前设定追踪成年角色的关系、妊娠阶段、家庭照护和时间。骰子不决定同意或改变角色意愿；不从普通交往推断怀孕。'},
  {id:'journal',label:'纪要与回合面板',source:[16,48],fields:['纪要','事项','时间'],rule:'存档记录可核对的行动、简短事实依据、骰点和数值变化，隐去未揭晓的秘密。玩家保留自己角色的决定权，回复格式和人物文风沿用当前卡。'}
 ];
+const extraFields = {
+ growth:['档案','位阶','生物点'], encounter:['搜索状态'], contest:['武装','防护'],
+ social:['同伴','信任','接触','敌对','派系'], home:['载具耐久','载重','动力','载具模块','改装','士气','维护','设施','建造','基地空间','容器','负重'],
+ journal:['天气','任务']
+};
+for (const rule of RULES) rule.fields.push(...(extraFields[rule.id] ?? []));
 export const enabledRules = flags => RULES.filter(r => flags?.[r.id] ?? !r.optional);
 export const allowedDice = [4,6,8,10,12,20,100];
 export function skillRank(xp) {

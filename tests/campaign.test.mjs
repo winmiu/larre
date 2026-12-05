@@ -6,11 +6,43 @@ import {enabledRules,levelInfo,skillRank} from '../rpg-rules.js';
 import {sceneFacts} from '../rpg-host.js';
 import {stringHash} from '../reply-audit.js';
 import {storyPool} from '../story-turn.js';
+import {collectTables,currentTables,fieldSheet,nativeMeters,pages,sheets} from '../rpg-sheets.js';
 
 const who='玩家', goal='辨认歌单上的签名', basis='对照已经见过的笔迹';
 const check=(x={})=>({module:'growth',who,goal,basis,dc:12,...x});
 const change=(x={})=>({who,field:'物品',name:'邀请函',op:'add',value:1,reason:'收到邀请',...x});
 const run=(checks,effects,options={},extra={})=>settle({checks,effects,...extra},{state:newState(),random:()=>.53,...options});
+
+test('terminal maps 22 native sheet formats and carries public card values without inventing records',async()=>{
+ assert.equal(pages.length,11);assert.equal(sheets.length,22);
+ for(const group of enabledRules({life:true})) for(const field of group.fields) assert.ok(fieldSheet(field),field);
+ const md={name:'汇总',content:'# 仓库表\n|物品|数量|\n|---|---|\n|纸张|3|'};
+ const json={content:JSON.stringify({chatSheets:{sheet_alt:{name:'仓库表',content:[['物品','数量'],['纸张','3']]}}})};
+ const {tables}=await currentTables({characters:[{data:{character_book:{entries:[md]},extensions:{world:'only-this-card'}}}],characterId:0,
+  loadWorldInfo:async name=>{assert.equal(name,'only-this-card');return {entries:{x:json}};}});
+ assert.deepEqual(tables.get('warehouse')[0].rows,[['纸张','3']]);
+ assert.equal(collectTables([{...md,disable:true}]).size,0);
+ const msg={swipe_id:1,variables:[{stat_data:{角色:{甲:{好感度:32}}}},{stat_data:{角色:{甲:{好感度:0,在场:false}}}}]};
+ assert.deepEqual(nativeMeters({chat:[msg]}).get('relationships'),[['角色 / 甲','好感度',0]]);
+ assert.equal(nativeMeters({chat:[]}).size,0);
+});
+
+test('local training, exploration, repeated searches, capacity and parallel actions',()=>{
+ const state=newState();
+ const commit=r=>{for(const e of r.changes)state.entries[JSON.stringify([e.who,e.field,e.name])]=e;state.seconds+=r.seconds;};
+ const exp={area:'图书馆',risk:0}, search={area:'图书馆',site:'前台'};
+ const item=change({fromSearch:true});
+ const first=run([],[item],{state},{seconds:3600,training:{who,skill:'鉴定',hours:1,score:14},exploration:exp,search});
+ assert.equal(first.rolls.length,1);assert.equal(first.changes.find(x=>x.field==='技能经验').value,9);commit(first);
+ const again=run([],[item],{state},{seconds:60,exploration:exp,search});assert.equal(again.rolls.length,0);assert.ok(!again.changes.some(e=>e.field==='物品'));
+ assert.ok(run([],[],{state},{seconds:11*3600,exploration:exp}).rolls.length);
+ assert.throws(()=>run([],[change({field:'动力',name:'上限',op:'set',value:4}),change({field:'动力',name:'已用',op:'set',value:5})]),/上限/);
+ const actions=[{who:'甲',name:'观察',start:0,duration:2.5},{who:'乙',name:'示意',start:0,duration:1}];
+ const result=run([],[],{state},{seconds:3,actions});assert.match(result.notes[0],/乙/);
+ assert.throws(()=>run([],[],{state},{seconds:1,actions}),/超出/);
+ const pressure=run([],[change({field:'压力',name:'压力',value:40})],{random:()=>.99});
+ assert.equal(pressure.changes.find(x=>x.field==='压力').value,20);assert.match(pressure.notes[0],/d6=6/);
+});
 
 test('d20 advantage, opposed checks, skipping and protected card-owned fields',()=>{
  const seq=[0,.8,.15,.90];const r=run([check({mode:'adv'}),check({when:-1}),check({kind:'opposed',opponentMod:2,when:1})],

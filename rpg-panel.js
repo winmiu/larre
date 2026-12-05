@@ -45,7 +45,7 @@ function rollCard(roll) {
     return card;
 }
 
-export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, busy, showLog }) {
+export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, busy, showLog, refreshTerminal }) {
     const controls = root.querySelector('#lr-campaign');
     const mode = root.querySelector('#lr-mode');
     const rules = root.querySelector('#lr-rules');
@@ -85,11 +85,13 @@ export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, bu
         outcomes.replaceChildren();
         elapsed.textContent = '';
         if (!p) {
+            refreshTerminal();
             sheet.textContent = last.textContent = '打开一个聊天后即可查看。';
             return;
         }
         const floor = turn();
         if (controls.hidden) {
+            refreshTerminal();
             last.textContent = Array.isArray(floor?.verdict) && floor.verdict.length
                 ? floor.verdict.map(briefVerdict).join('\n')
                 : floor?.die ? '本楼备骰 · d100　' + floorDice(floor).join('、') : '本楼还没有掷骰。';
@@ -103,6 +105,7 @@ export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, bu
         }
         const context = ctx();
         const state = currentState(context.chat);
+        refreshTerminal(state);
         const entries = Object.values(state.entries);
         sheet.textContent = entries.length ? entries.map(e => e.who + ' · ' + e.field + ' / ' + e.name + '　' + e.value).join('\n') : '这局还没有记录。';
         elapsed.textContent = '已过剧情时间 ' + state.seconds + ' 秒';

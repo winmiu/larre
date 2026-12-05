@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.2';
+export const releaseLabel = 'larre v0.1.3';
 const visibilityKey = 'larreDice.mikuLauncher.visible';
 
 export function launcherVisible(settings) {
@@ -43,6 +43,57 @@ function bindDrag(button, open) {
     });
 }
 
+function movableWindow(dialog, handle) {
+    const key = 'larreDice.window.position';
+    let position, drag;
+    try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
+    } catch { /* Use the opening position. */ }
+    const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
+    function place(x, y) {
+        const width = dialog.offsetWidth, height = dialog.offsetHeight;
+        if (!width || !height) return;
+        // Leave a draggable part of the header on screen, even on small phones.
+        const grip = Math.min(width, 120);
+        const left = clamp(x, grip - width, innerWidth - grip);
+        const top = clamp(y, 0, Math.max(0, innerHeight - Math.min(height, 64)));
+        dialog.style.left = left + 'px';
+        dialog.style.top = top + 'px';
+        position = { x:left / innerWidth, y:top / innerHeight };
+    }
+    function restore() {
+        if (!dialog.open) return;
+        place(position ? position.x * innerWidth : (innerWidth - dialog.offsetWidth) / 2,
+              position ? position.y * innerHeight : Math.max(0,(innerHeight - dialog.offsetHeight) / 2));
+    }
+    function save() { try { localStorage.setItem(key, JSON.stringify(position)); } catch { /* Session position still works. */ } }
+    handle.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || e.button !== 0 || e.target.closest('button')) return;
+        const rect = dialog.getBoundingClientRect();
+        drag = {id:e.pointerId, dx:e.clientX - rect.left, dy:e.clientY - rect.top};
+        try { handle.setPointerCapture(e.pointerId); } catch { /* Synthetic events may lack a pointer. */ }
+    });
+    handle.addEventListener('pointermove', e => {
+        if (drag?.id === e.pointerId) place(e.clientX - drag.dx, e.clientY - drag.dy);
+    });
+    function finish(e) { if (drag?.id === e.pointerId) { drag = null; save(); } }
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) handle.addEventListener(type, finish);
+    function center() { position = null; restore(); save(); }
+    handle.addEventListener('dblclick', e => { if (!e.target.closest('button')) center(); });
+    handle.addEventListener('keydown', e => {
+        if (e.target !== handle) return;
+        const delta = { ArrowLeft:[-16,0], ArrowRight:[16,0], ArrowUp:[0,-16], ArrowDown:[0,16] }[e.key];
+        if (delta) { place(dialog.offsetLeft + delta[0], dialog.offsetTop + delta[1]); save(); }
+        else if (e.key === 'Home') center();
+        else return;
+        e.preventDefault();
+    });
+    window.addEventListener('resize', restore);
+    document.addEventListener('fullscreenchange', restore);
+    return restore;
+}
+
 // Both entrances use the same settings DOM, including unsaved input and log state.
 export function createFloatingEntry(panel, refresh) {
     const button = document.createElement('button');
@@ -63,13 +114,14 @@ export function createFloatingEntry(panel, refresh) {
     const dialog = document.createElement('dialog');
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
-    dialog.innerHTML = `<header class="lr-banner">
+    dialog.innerHTML = `<header class="lr-banner" tabindex="0" aria-label="移动浮窗，可用方向键移动，Home 键居中" title="拖动面板，双击居中">
         <h2 id="lr-dialog-title">larre <small>${releaseLabel.split(' ')[1]}</small></h2>
         <button type="button" aria-label="关闭 larre 面板">×</button>
         <span class="lr-session-state"></span>
     </header>`;
     const closeButton = dialog.querySelector('button');
     const shell = panel.querySelector('.lr-shell');
+    const restorePosition = movableWindow(dialog, dialog.querySelector('header'));
     let wasExpanded = false;
     function dock() {
         if (dialog.hasAttribute('open')) return;
@@ -82,14 +134,15 @@ export function createFloatingEntry(panel, refresh) {
         wasExpanded = shell.open;
         dialog.append(panel);
         shell.open = true;
-        try { dialog.showModal(); }
+        try { dialog.show(); }
         catch {
             dialog.classList.add('lr-window-fallback');
             dialog.setAttribute('role','dialog');
             dialog.setAttribute('open','');
         }
-        closeButton.focus();
         refresh();
+        restorePosition();
+        closeButton.focus({preventScroll:true});
     }
     function close() {
         if (!dialog.hasAttribute('open')) return;
@@ -98,7 +151,7 @@ export function createFloatingEntry(panel, refresh) {
     }
     closeButton.addEventListener('click', close);
     dialog.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && dialog.classList.contains('lr-window-fallback')) close();
+        if (event.key === 'Escape') { event.stopPropagation(); close(); button.focus({preventScroll:true}); }
     });
     // Native close events can wait for a painting opportunity in a background tab.
     // Observe the actual modal state so the inline panel returns even before paint.
