@@ -2,6 +2,7 @@ import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } fro
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
 import { levelInfo, skillRank } from './rpg-rules.js';
+import {withDossier} from './rpg-dossier.js';
 
 function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -29,7 +30,7 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
-export function setupTerminal(root, getContext, getKey, getPages) {
+export function setupTerminal(root, getContext, getKey, getPages, getDossier) {
     const home = root.querySelector('#lr-home');
     const grid = node('div',null,'lr-app-grid');
     const detail = node('div',null,'lr-app-detail');
@@ -149,7 +150,7 @@ export function setupTerminal(root, getContext, getKey, getPages) {
     function refresh(state) {
         if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
         const ctx = getContext();
-        records = key && ctx?.chat ? Object.values((state ?? currentState(ctx.chat)).entries) : [];
+        records = key && ctx?.chat ? Object.values((state ?? withDossier(currentState(ctx.chat),getDossier?.())).entries) : [];
         render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});

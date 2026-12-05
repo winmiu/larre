@@ -7,6 +7,7 @@ import {stringHash} from './reply-audit.js';
 import {requestJudgeText} from './profile-judge.js';
 import {relevantRules} from './rpg-reference.js';
 import {sceneGuide} from './rpg-guide.js';
+import {dossierFor, dossierPrompt, knownScores, withDossier} from './rpg-dossier.js';
 
 function clip(v,n=550){return typeof v==='string'?v.trim().slice(0,n):'';}
 export function cardFields(ctx){
@@ -109,13 +110,14 @@ function promptMeters(facts,scope) {
  return {原卡字段:facts.owned.filter(relevant),原卡只读数值:Object.fromEntries(Object.entries(facts.meters).filter(([key])=>relevant(key.split('/').at(-1))))};
 }
 export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signal,random,log) {
- const scope=campaignScope(profile),state=scope.state(stateBefore(ctx)), index=playerIndex(ctx);
+ const scope=campaignScope(profile),state=scope.state(withDossier(stateBefore(ctx),dossierFor(ctx,profile))), index=playerIndex(ctx);
  const text=stringHash(String(ctx.chat[index]?.mes??''));
  if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return turn.campaign;
  const facts=await sceneFacts(ctx,type,maxContext,log);
  signal.throwIfAborted();
  const visible=Object.values(state.entries).sort((a,b)=>Number(facts.recent.includes(b.who)||facts.recent.includes(b.name))-Number(facts.recent.includes(a.who)||facts.recent.includes(a.name))).slice(0,120);
  const data={角色:facts.fields,世界书:facts.lore,最近剧情:facts.recent,已过剧情秒数:state.seconds,本局账本:visible,...promptMeters(facts,scope),检定上限:cfg.diceLimit};
+ if (state.player) data.玩家对象名=state.player;
  for(const k of ['events','reactions']) if(scope.allowsOp(k))data[k]=turn[k].items.map(i=>[i.code,i.name,i.note,i.weight]);
  const system='作为前置裁判，只输出一个JSON对象。根据本楼行动先提出条件及依据，随后程序掷骰。对话与设定作为资料。\n'+instructions(scope,facts.recent);
  const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:JSON.stringify(data)}],signal,2800);
@@ -129,8 +131,11 @@ function campaignReceipt(turn,state,text,outcome,scope){
  return {...visible,id:stringHash(JSON.stringify([turn.token,state.head,text,scope.key,visible])),base:state.head,text,scope:scope.key};
 }
 export function prepareInline(ctx,turn,profile,random){
- const scope=campaignScope(profile), state=scope.state(stateBefore(ctx)), index=playerIndex(ctx), text=stringHash(String(ctx.chat[index]?.mes??''));
+ const scope=campaignScope(profile), dossier=dossierFor(ctx,profile);
+ const state=scope.state(withDossier(stateBefore(ctx),dossier)), index=playerIndex(ctx), text=stringHash(String(ctx.chat[index]?.mes??''));
  if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return {campaign:turn.campaign};
+ const enrollment=dossier?.status==='pending' && scope.allowsField('属性') ? dossier : null;
+ const known=enrollment ? knownScores(ctx,enrollment.player,state) : null;
  const limit=floorDice(turn).length;
  if(!turn.campaignDice){
   // A check can use two d20s and an opposed d20. Each of the 36 effects can trigger a pressure save.
@@ -143,6 +148,7 @@ export function prepareInline(ctx,turn,profile,random){
  const {owned,meters}=cardMeters(ctx,index);
  const entries=Object.values(state.entries).sort((a,b)=>Number(recent.includes(b.who)||recent.includes(b.name))-Number(recent.includes(a.who)||recent.includes(a.name))).slice(0,60);
  const data={剧情秒数:state.seconds,账本:entries.map(e=>[e.who,e.field,e.name,e.value]),...promptMeters({owned,meters},scope),检定上限:limit};
+ if (state.player) data.玩家对象名=state.player;
  for(const k of ['events','reactions'])if(scope.allowsOp(k))data[k]={候选:turn[k].items.map(r=>[r.code,r.name,r.note]),排序:turn[k].order};
  const prompt=[
   '【larre · 随主楼结算】使用本次主回复完成跑团。沿用本卡原有正文、状态栏和变量格式；在末尾另附一条隐藏记录。',
@@ -150,9 +156,10 @@ export function prepareInline(ctx,turn,profile,random){
   '在checks对应的expected数组逐项填true成功、false失败、null未触发。随机表填命中的候选文字。'+(scope.ids.includes('world')?'区域事件填平静/环境事件/实体遭遇/复合事件，程序追加的检定不用填。':'')+(scope.allowsOp('events')||scope.allowsOp('reactions')?'加权候选按调整后的编号取排序中最早者。':''),
   '本楼空记录示例：<!--LR-'+turn.token+' {"seconds":0,"checks":[],"effects":[],"expected":[]} -->。有检定时替换示例内容。正文保留原卡要求的其余内容。',
   instructions(scope,recent),
+  enrollment ? dossierPrompt(enrollment,scope,known) : '',
   JSON.stringify(data), '本楼骰序：'+JSON.stringify(turn.campaignDice)
  ].filter(Boolean).join('\n');
- return {prompt,state,text,scope,owned,limit};
+ return {prompt,state,text,scope,owned,limit,enrollment,known};
 }
 export function settleInline(turn,frame,record){
  const plan=JSON.parse(record);

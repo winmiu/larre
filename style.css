@@ -190,3 +190,6 @@
 #larre-root #lr-columns { margin:.65em 0; padding:.45em .7em .65em; border:1px solid var(--lr-line); border-radius:8px; }
 #larre-root #lr-page-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; margin-top:.45em; }
 #larre-root #lr-page-options label { display:flex; align-items:center; gap:5px; cursor:pointer; }
+#larre-root #lr-dossier { margin:4px 0 10px; }
+#larre-root #lr-dossier label { display:block; font-size:.9em; }
+#larre-root #lr-dossier textarea { display:block; box-sizing:border-box; width:100%; margin:5px 0 8px; padding:7px 9px; color:inherit; font:inherit; background:transparent; border:1px solid var(--lr-line); border-radius:7px; resize:vertical; }

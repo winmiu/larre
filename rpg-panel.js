@@ -4,6 +4,7 @@ import { stringHash } from './reply-audit.js';
 import { briefVerdict, floorDice } from './scene-check.js';
 import {pages,selectedPages,fieldPage} from './rpg-sheets.js';
 import {campaignScope} from './rpg-scope.js';
+import {dossierFor, queueDossier, withDossier} from './rpg-dossier.js';
 
 function bindTabs(root, showLog) {
     const tabs = [...root.querySelectorAll('[role="tab"]')];
@@ -47,7 +48,46 @@ function rollCard(roll) {
     return card;
 }
 
-export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, busy, showLog, refreshTerminal }) {
+export function bindDossier(root, {ctx, profile, save, changed, enabled, busy}) {
+    const dossierBox = root.querySelector('#lr-dossier');
+    const dossierNote = root.querySelector('#lr-dossier-note');
+    const dossierButton = root.querySelector('#lr-dossier-start');
+    const dossierStatus = root.querySelector('#lr-dossier-status');
+    let lastProfile;
+    dossierButton.addEventListener('click', () => {
+        const p = profile(), context = ctx();
+        if (!p || !enabled() || busy() || dossierFor(context,p) || !campaignScope(p).allowsField('属性')) return;
+        queueDossier(context,p,dossierNote.value);
+        p.rpgMode = 'plus';
+        save();
+        if (context.chatMetadata) {
+            if (context.saveMetadataDebounced) context.saveMetadataDebounced();
+            else Promise.resolve(context.saveChat?.()).catch(()=>globalThis.toastr?.warning?.('建档请求尚未保存到磁盘。','larre'));
+        }
+        changed();
+    });
+    return function renderDossier(p, locked) {
+        const context = ctx();
+        const dossier = p && dossierFor(context,p);
+        if (p !== lastProfile) {
+            dossierNote.value = '';
+            dossierBox.open = false;
+            lastProfile = p;
+        }
+        dossierBox.hidden = !p || !enabled() || dossier?.status === 'ready' || !campaignScope(p).allowsField('属性');
+        const queued = dossier?.status === 'pending';
+        dossierBox.querySelector('summary').textContent = queued ? '开局建档 · 等待主楼回复' : '开局建档';
+        dossierNote.parentElement.hidden = dossierButton.hidden = queued;
+        dossierButton.disabled = locked;
+        dossierStatus.textContent = queued
+            ? (dossier.issue || '已准备好。继续当前剧情，下一次发言后会随主楼建档。')
+            : '按'+(context?.name1 ? '「'+context.name1+'」的' : '当前')+'玩家人设生成十项属性。已有剧情会接着进行。';
+    };
+}
+
+export function setupCampaignPanel(root, handlers) {
+    const {ctx, profile, turn, save, changed, busy, showLog, refreshTerminal} = handlers;
+    const renderDossier = bindDossier(root,handlers);
     const controls = root.querySelector('#lr-campaign');
     const mode = root.querySelector('#lr-mode');
     const rules = root.querySelector('#lr-rules');
@@ -95,6 +135,7 @@ export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, bu
     return function render() {
         const p = profile();
         const selected=selectedPages(p), locked=busy();
+        renderDossier(p,locked);
         for(const input of options.querySelectorAll('input')){
             input.checked=selected.includes(input.dataset.page);
             input.disabled=!p || locked;
@@ -125,7 +166,7 @@ export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, bu
             input.disabled = busy();
         }
         const context = ctx();
-        const state = currentState(context.chat);
+        const state = withDossier(currentState(context.chat),dossierFor(context,p));
         refreshTerminal(state);
         const scope=campaignScope(p);
         const entries = Object.values(state.entries).filter(e=>scope.allowsField(e.field));

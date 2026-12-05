@@ -13,6 +13,8 @@ import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-h
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
+import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
+import {campaignScope} from './rpg-scope.js';
 
 const MODULE_KEY = 'larre_winmiu_v1';
 const PROMPT_KEY = 'larre_winmiu_injection_v1';
@@ -385,6 +387,14 @@ function receiveInline(ctx, msg, id, pending) {
     try {
         if (!item || !msg.mes.trim()) throw Error('缺少完整的正文或本楼结算记录');
         if (msg.mes.includes('<!--LR-')) throw Error('本次回复含多条结算记录');
+        if (inline.enrollment) {
+            const profile = profileFor(initSettings(),pending.key);
+            const record = JSON.parse(item.record);
+            const dossier = confirmDossier(ctx,profile,inline.enrollment,record.dossier,inline.scope,inline.known);
+            inline.state = inline.scope.state(withDossier(inline.state,dossier));
+            if (!ctx.chatMetadata) persist();
+            log('玩家档案已保存到本聊天。');
+        }
         const receipt = settleInline(turn, inline, item.record);
         attachReceipt(msg, receipt);
         turn.campaign = receipt;
@@ -392,11 +402,15 @@ function receiveInline(ctx, msg, id, pending) {
         log(describeTurn(receipt));
     } catch (error) {
         const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
+        if (inline.enrollment && dossierFor(ctx,profileFor(initSettings(),pending.key)) === inline.enrollment) {
+            inline.enrollment.issue = '上次未完成建档：'+reason+'。下一次回复会重试。';
+            if (!ctx.chatMetadata) persist();
+        }
         turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), scope:inline.scope.key, reason};
         log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
     }
     if (item) ctx.updateMessageBlock?.(id, msg);
-    Promise.resolve(ctx.saveChat?.()).catch(()=>log('本次存档未保存到磁盘。','error'));
+    Promise.resolve(ctx.saveChat ? ctx.saveChat() : ctx.saveMetadataDebounced?.()).catch(()=>log('本次存档未保存到磁盘。','error'));
     renderCampaign?.();
 }
 
@@ -504,7 +518,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         let judgeCancelled = false;
         let campaign = null;
         let inline = null;
-        if (plus && !profile.rpgJudge) {
+        const enrolling = plus && dossierFor(ctx,profile)?.status === 'pending' && campaignScope(profile).allowsField('属性');
+        if (plus && (!profile.rpgJudge || enrolling)) {
             const frame = prepareInline(ctx,turn,profile,rand01);
             campaign = frame.campaign ?? null;
             if (!campaign) inline = frame;
@@ -887,7 +902,13 @@ function buildUI() {
             <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
             <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
           </div>
-          <section class="lr-view" id="lr-home" role="tabpanel" aria-labelledby="lr-tab-home" tabindex="0"></section>
+          <section class="lr-view" id="lr-home" role="tabpanel" aria-labelledby="lr-tab-home" tabindex="0">
+            <details id="lr-dossier" class="lr-drawer" hidden><summary>开局建档</summary>
+              <p id="lr-dossier-status" class="lr-help" role="status"></p>
+              <label>人设补充（选填）<textarea id="lr-dossier-note" rows="2" maxlength="600" placeholder="例如：我是家里的账房，擅长辨认笔迹。"></textarea></label>
+              <button type="button" id="lr-dossier-start" class="lr-btn">随下一楼建档</button>
+            </details>
+          </section>
           <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0" hidden>
             <div id="lr-outcomes"></div><div id="lr-last"></div>
           </section>
@@ -943,11 +964,12 @@ function buildUI() {
         initSettings().showFloatingBall = entry.ballToggle.checked;
         persist(); updateScope();
     });
-    terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null));
+    terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null),
+        ()=>chatKey() ? dossierFor(context(),profileFor(initSettings())) : null);
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         refreshTerminal:terminal.refresh,
         turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
-        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},busy:floorBusy,showLog:renderRunLog});
+        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},enabled:isEnabledHere,busy:floorBusy,showLog:renderRunLog});
     root.querySelector('#lr-dice-limit').addEventListener('change', e => {
         const cfg = initSettings();
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);

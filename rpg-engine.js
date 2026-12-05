@@ -1,6 +1,7 @@
 import {allowedDice, enabledRules, levelInfo, skillRank} from './rpg-rules.js';
 import {stringHash} from './reply-audit.js';
 import {poolVerdict} from './story-turn.js';
+import {playerName} from './rpg-dossier.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
 const bounded = (n, min, max) => Math.min(max, Math.max(min,n));
@@ -61,6 +62,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   }
  }
  const changes=new Map(), rolls=[], notes=[];
+ const actor=name=>playerName(word(name),state.player);
  const before=(who,field,name)=>changes.get(keyOf(who,field,name)) ?? state.entries[keyOf(who,field,name)];
  function record(who,field,name,value,reason) { if(scope && !scope.allowsField(field))return; const next={who,field,name,value,reason}; changes.set(keyOf(who,field,name),next); }
  const readonly=(f,n)=>readOnly.includes(f)||readOnly.includes(n);
@@ -97,7 +99,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    rolls.push({skipped:true,outOfScope:true});continue;
   }
   if(!groups.has(c.module)) throw Error('检定使用了未启用的规则');
-  const who=word(c.who), name=word(c.goal,100), basis=word(c.basis,160);
+  const who=actor(c.who), name=word(c.goal,100), basis=word(c.basis,160);
   if(!condition(c.when,rolls)){rolls.push({name,skipped:true});continue;}
   const kind=c.kind??'check';
   if(!['check','save','opposed','event','table','reliability'].includes(kind)) throw Error('未知检定');
@@ -136,7 +138,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   if(scope && !scope.allowsField(e.field))continue;
   if(!condition(e.when,rolls))continue;
   if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
-  const who=word(e.who), field=word(e.field,16), name=word(e.name), reason=word(e.reason,120);
+  const who=actor(e.who), field=word(e.field,16), name=word(e.name), reason=word(e.reason,120);
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name)){notes.push(name+'由原卡记录');continue;}
   let value;
@@ -184,7 +186,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   const clock=new Map(), lines=[];
   for(const action of plan.actions){
    if(!condition(action.when,rolls))continue;
-   const who=word(action.who), name=word(action.name), start=action.start, duration=action.duration;
+   const who=actor(action.who), name=word(action.name), start=action.start, duration=action.duration;
    if(!Number.isFinite(start)||start<0||!Number.isFinite(duration)||duration<=0)throw Error('行动时间无效');
    const end=Math.round((start+duration)*10)/10;
    if(start<(clock.get(who)??0) || end>seconds+.00001)throw Error('行动冲突或超出本楼剧情时间');
@@ -194,7 +196,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   for(const a of lines.sort((a,b)=>a.end-b.end))notes.push('+'+a.end+'秒 · '+a.who+' · '+a.name);
  }
  if(plan.training && groups.has('growth')){
-  const {who,skill,hours}=plan.training, owner=word(who), name=word(skill);
+  const {who,skill,hours}=plan.training, owner=actor(who), name=word(skill);
   const duration=whole(hours,1,8760);
   if(duration*3600>seconds)throw Error('训练时长超过本楼剧情时间');
   if(!readonly('技能经验',name)){
@@ -219,7 +221,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  for(const timer of plan.timers??[]){
   if(!condition(timer.when,rolls))continue;
   if(!groups.has(timer.module))throw Error('事项使用了未启用的规则');
-  const who=word(timer.who), name=word(timer.name), field='计时';
+  const who=actor(timer.who), name=word(timer.name), field='计时';
   if(readonly(field,name))continue;
   const duration=whole(timer.after,1,31536000);
   record(who,field,name,state.seconds+duration,word(timer.reason,120));
