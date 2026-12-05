@@ -50,12 +50,19 @@ const pressureResults = [
  ['暂时失控','慌乱','闪回','无力','僵住','动摇'],
  ['坚韧不屈','无畏决意','专注洞察','昂扬战意','舍己守护','沉着自持']
 ];
-export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={}}) {
+export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={}}) {
  if(!plan || !Array.isArray(plan.checks) || !Array.isArray(plan.effects) || plan.checks.length>limit || plan.effects.length>36) throw Error('裁判计划格式或检定数量有误');
- const rules=enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
+ const rules=scope?.rules ?? enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
+ if(scope){
+  state=scope.state(state);
+  plan={...plan};
+  for(const op of ['training','exploration','search','actions','timers','events','reactions']){
+   if(!scope.allowsOp(op))delete plan[op];
+  }
+ }
  const changes=new Map(), rolls=[], notes=[];
  const before=(who,field,name)=>changes.get(keyOf(who,field,name)) ?? state.entries[keyOf(who,field,name)];
- function record(who,field,name,value,reason) { const next={who,field,name,value,reason}; changes.set(keyOf(who,field,name),next); }
+ function record(who,field,name,value,reason) { if(scope && !scope.allowsField(field))return; const next={who,field,name,value,reason}; changes.set(keyOf(who,field,name),next); }
  const readonly=(f,n)=>readOnly.includes(f)||readOnly.includes(n);
  const search=groups.has('encounter') ? plan.search : null;
  let canLoot=false;
@@ -76,14 +83,19 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
   const oldRisk=before(place,'风险','区域风险')?.value;
   const previous=landmark?.value??0, elapsed=previous+seconds;
   const trigger=!landmark || (level>2 && Math.floor(level)>Math.floor(oldRisk??level)) || Math.floor(elapsed/period)>Math.floor(previous/period);
-  if(trigger && !checks.some(c=>c.kind==='event')){
+  if(trigger && !checks.some(c=>c.kind==='event' && (!scope || scope.allowsCheck(c)))){
    if(checks.length>=limit)throw Error('区域事件需要一个空余检定位');
-   checks.push({module:'encounter',kind:'event',who:place,goal:'区域事件',basis:'新区域、驻留周期或风险升级',mod:[-5,0,3,8][tier]-whole(stealth,0,8)});
+   checks.push({page:'world',module:'encounter',kind:'event',who:place,goal:'区域事件',basis:'新区域、驻留周期或风险升级',mod:[-5,0,3,8][tier]-whole(stealth,0,8)});
   }
   if(!readonly('驻留','累计秒数'))record(place,'驻留','累计秒数',elapsed,'本楼在该区域经过的剧情时间');
   if(!readonly('风险','区域风险'))record(place,'风险','区域风险',level,'当前区域的风险等级');
  }
  for(const c of checks){
+  if(scope && !scope.all && scope.ids.length>1 && !c.page)throw Error('多栏目检定需标明所属栏目');
+  if(scope && !scope.allowsCheck(c)){
+   // Keep indices until all conditional effects have been evaluated. No die is consumed.
+   rolls.push({skipped:true,outOfScope:true});continue;
+  }
   if(!groups.has(c.module)) throw Error('检定使用了未启用的规则');
   const who=word(c.who), name=word(c.goal,100), basis=word(c.basis,160);
   if(!condition(c.when,rolls)){rolls.push({name,skipped:true});continue;}
@@ -121,6 +133,7 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
   rolls.push({name,who,basis,kind,faces,dice,total,dc,success,detail,mode});
  }
  for(const e of plan.effects){
+  if(scope && !scope.allowsField(e.field))continue;
   if(!condition(e.when,rolls))continue;
   if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
   const who=word(e.who), field=word(e.field,16), name=word(e.name), reason=word(e.reason,120);

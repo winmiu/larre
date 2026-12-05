@@ -2,8 +2,7 @@
 export const pages = [
     ['profile','个人档案','id-card'], ['skills','能力技能','bolt'], ['gear','武装装备','shield-halved'],
     ['storage','物资仓库','boxes-stacked'], ['vehicle','载具改装','car'], ['party','同伴关系','user-group'],
-    ['intel','势力情报','flag'], ['base','基地农牧','seedling'], ['world','世界纪要','clock-rotate-left'],
-    ['radio','战术电台','music'], ['settings','系统设置','gear']
+    ['intel','势力情报','flag'], ['base','基地农牧','seedling'], ['world','世界纪要','clock-rotate-left']
 ];
 export const sheets = [
     ['profile','protagonist_status','主角状态表','档案 属性 经验 体能 决心'],
@@ -33,13 +32,20 @@ const names = new Map(sheets.flatMap(([,id,name]) => [[name,id],['sheet_' + id,i
 names.set('派系声望表','faction_reputation');
 const fields = new Map(sheets.flatMap(([,id,,list]) => list.split(' ').map(field => [field,id])));
 export const fieldSheet = field => fields.get(field);
+export function selectedPages(profile) {
+    const chosen = Array.isArray(profile?.rpgPages) ? profile.rpgPages : ['profile'];
+    return pages.map(([id])=>id).filter(id=>chosen.includes(id));
+}
+const sheetPages = new Map(sheets.map(([page,id])=>[id,page]));
+export const fieldPage = field => sheetPages.get(fieldSheet(field) || meterTypes[field]);
+export const sheetPage = id => sheetPages.get(id);
 const meterTypes = {
     好感度:'relationships',恨意值:'relationships',信任度:'relationships',好感原因:'relationships',在场:'companion',
     姓名:'protagonist_status',身份备注:'protagonist_status',职业:'protagonist_status',地点:'world_status',
     天气:'world_status',时间:'world_status',事项:'quests',声望:'faction_reputation',
     体能:'protagonist_status',压力:'survival',卫生:'survival',耐久:'equipment'
 };
-export function nativeMeters(ctx) {
+export function nativeMeters(ctx,selected) {
     let data;
     const chat = ctx?.chat ?? [];
     for (let i = chat.length-1; i >= 0; i--) {
@@ -55,7 +61,7 @@ export function nativeMeters(ctx) {
         for (const [k,value] of Object.entries(object)) {
             if (value && typeof value==='object') { visit(value,[...path,k]); continue; }
             const sheet = Object.hasOwn(meterTypes,k) && meterTypes[k];
-            if (!sheet || value == null || value === '' || !['string','boolean','number'].includes(typeof value)) continue;
+            if (!sheet || (selected && !selected.includes(sheetPage(sheet))) || value == null || value === '' || !['string','boolean','number'].includes(typeof value)) continue;
             const rows = result.get(sheet) ?? [];
             rows.push([path.join(' / '),k,typeof value==='boolean' ? (value?'是':'否') : value]);
             result.set(sheet,rows);
@@ -83,7 +89,10 @@ function add(output,id,headers,rows) {
         block.rows.push(cells); block.seen.add(key);
     }
 }
-export function collectTables(entries, output = new Map()) {
+export function collectTables(entries, output = new Map(),selected) {
+    function include(id,headers,rows) {
+        if (!selected || selected.includes(sheetPage(id))) add(output,id,headers,rows);
+    }
     for (const e of Object.values(entries ?? {})) {
         if (!e || e.enabled === false || e.disable || e.extensions?.disable) continue;
         const name = String(e.name || e.comment || '');
@@ -94,13 +103,13 @@ export function collectTables(entries, output = new Map()) {
             try {
                 const doc = JSON.parse(content.slice(brace,content.lastIndexOf('}') + 1));
                 for (const [key,tab] of Object.entries(doc.chatSheets ?? doc)) {
-                    if (Array.isArray(tab?.content)) add(output,identify(key) || identify(tab.name),tab.content[0],tab.content.slice(1));
+                    if (Array.isArray(tab?.content)) include(identify(key) || identify(tab.name),tab.content[0],tab.content.slice(1));
                 }
             } catch { /* A text entry may contain a JSON example and Markdown tables. */ }
         }
         if (!content.includes('|')) continue;
         let id = identify(name), rows = [];
-        const flush = () => { if (rows.length > 1) add(output,id,rows[0],rows.slice(1)); rows = []; };
+        const flush = () => { if (rows.length > 1) include(id,rows[0],rows.slice(1)); rows = []; };
         for (const line of content.split(/\r?\n/)) {
             const h = /^\s*#{1,6}\s+(.+)/.exec(line);
             if (h) { flush(); id = identify(h[1]) || identify(name); continue; }
@@ -113,12 +122,13 @@ export function collectTables(entries, output = new Map()) {
     return output;
 }
 
-export async function currentTables(ctx) {
+export async function currentTables(ctx,selected) {
     const output = new Map();
+    if (selected && !selected.length) return {tables:output,partial:false};
     const cards = ctx.groupId
         ? (ctx.groups?.find(g=>String(g.id)===String(ctx.groupId))?.members ?? []).map(avatar=>ctx.characters?.find(c=>c.avatar===avatar)).filter(Boolean)
         : [ctx.characters?.[ctx.characterId]].filter(Boolean);
-    for (const card of cards) collectTables(card.data?.character_book?.entries,output);
+    for (const card of cards) collectTables(card.data?.character_book?.entries,output,selected);
     const helper = globalThis.TavernHelper;
     const books = new Set([ctx.chatMetadata?.world_info,...cards.map(c=>c.data?.extensions?.world)].filter(Boolean));
     let partial = false;
@@ -134,7 +144,7 @@ export async function currentTables(ctx) {
             if (typeof ctx.loadWorldInfo === 'function') book = await ctx.loadWorldInfo(name);
             if (!book && helper?.getWorldbook) book = await helper.getWorldbook(name);
             if (!book) { partial = true; continue; }
-            collectTables(book.entries && typeof book.entries !== 'function' ? book.entries : book,output);
+            collectTables(book.entries && typeof book.entries !== 'function' ? book.entries : book,output,selected);
         } catch { partial = true; }
     }
     return {tables:output,partial};

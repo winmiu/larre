@@ -1,4 +1,4 @@
-import { currentTables, fieldSheet, nativeMeters, pages, sheets } from './rpg-sheets.js';
+import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
 import { levelInfo, skillRank } from './rpg-rules.js';
@@ -29,48 +29,7 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
-function radioPlayer() {
-    const box = node('div',null,'lr-radio');
-    const audio = node('audio'); audio.controls = true; audio.preload = 'none';
-    audio.setAttribute('aria-label','电台播放器');
-    const pick = node('input'); pick.type = 'file'; pick.accept = 'audio/*'; pick.multiple = true;
-    const label = node('label','添加本机音频'); label.append(pick);
-    const playlist = node('select'); playlist.setAttribute('aria-label','播放列表');
-    const loop = node('input'); loop.type = 'checkbox';
-    const loopLabel = node('label',' 单曲循环'); loopLabel.prepend(loop);
-    const tracks = [['Evening Fall · Harp','Evening Fall (Harp)'],['Fireside Tales','Fireside Tales'],['Suonatore di Liuto','Suonatore di Liuto']];
-    const status = node('p','','lr-help');
-    function defaults() {
-        for (const [title,file] of tracks) playlist.add(new Option(title,'https://archive.org/download/KevinMacleod-CalmMusic/'+encodeURIComponent(file)+'.mp3'));
-        audio.src = playlist.value;
-    }
-    function play() {
-        if (!playlist.value) return;
-        audio.src = playlist.value;
-        audio.play().catch(()=>{ status.textContent = '请点击播放器播放，或选择其他音频。'; });
-    }
-    function reset() {
-        audio.pause(); audio.removeAttribute('src'); audio.load();
-        for (const option of playlist.options) if(option.value.startsWith('blob:')) URL.revokeObjectURL(option.value);
-        playlist.replaceChildren(); pick.value = ''; status.textContent = '';
-        defaults();
-    }
-    pick.addEventListener('change',()=>{
-        const empty = !playlist.options.length;
-        for (const file of pick.files) playlist.add(new Option(file.name,URL.createObjectURL(file)));
-        pick.value = '';
-        if (empty && playlist.value) { audio.src = playlist.value; status.textContent = ''; }
-    });
-    playlist.addEventListener('change',play);
-    loop.addEventListener('change',()=>{ audio.loop = loop.checked; });
-    audio.addEventListener('ended',()=>{ if (!audio.loop && playlist.selectedIndex+1 < playlist.length) { playlist.selectedIndex++; play(); } });
-    audio.addEventListener('error',()=>{ if (audio.hasAttribute('src')) status.textContent = '此音频无法播放，请换一首。'; });
-    defaults();
-    box.append(label,playlist,audio,loopLabel,control('重置曲目',reset,'lr-btn'),status);
-    return {box,reset};
-}
-
-export function setupTerminal(root, getContext, getKey) {
+export function setupTerminal(root, getContext, getKey, getPages) {
     const home = root.querySelector('#lr-home');
     const grid = node('div',null,'lr-app-grid');
     const detail = node('div',null,'lr-app-detail');
@@ -78,20 +37,13 @@ export function setupTerminal(root, getContext, getKey) {
     const summary = node('span');
     const back = control('‹ 全部功能',()=>choose(null),'lr-btn');
     const reload = control('刷新资料',()=>sync(true),'lr-btn');
-    const start = control('启用本局跑团',()=>{
-        const select = root.querySelector('#lr-mode'), enabled = root.querySelector('#lr-enabled');
-        if (select.disabled || enabled.disabled) return;
-        if (select.value!=='plus') { select.value='plus'; select.dispatchEvent(new Event('change')); }
-        if (!enabled.checked) enabled.click();
-    },'lr-btn');
     const filter = node('input',null,'lr-sheet-search');
     filter.type='search'; filter.placeholder='搜索本页资料'; filter.setAttribute('aria-label',filter.placeholder);
     const matches = node('small',null,'lr-help'); matches.setAttribute('role','status');
     filter.addEventListener('input',filterRows);
-    top.append(back,summary,start,reload); home.append(top,grid,filter,matches,detail);
-    const radio = radioPlayer();
+    top.append(back,summary,reload); home.append(top,grid,filter,matches,detail);
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
-    let records = [], snapshot = null, stale=false;
+    let records = [], snapshot = null, stale=false, loadedSelection='';
     function filterRows() {
         const query=filter.hidden ? '' : filter.value.trim().toLocaleLowerCase();
         let total=0;
@@ -113,35 +65,33 @@ export function setupTerminal(root, getContext, getKey) {
         if (active) back.focus();
     }
     for (const [id,title,icon] of pages) {
-        const button = control('',()=>{
-            if (id === 'settings') {
-                const settings = root.querySelector('.lr-settings'); settings.open = true;
-                settings.querySelector('summary').focus(); settings.scrollIntoView({block:'nearest'});
-            } else choose(id);
-        });
+        const button = control('',()=>choose(id));
         button.dataset.app = id;
         const mark = node('i',null,'fa-solid fa-'+icon); mark.setAttribute('aria-hidden','true');
         button.append(mark,node('span',title)); grid.append(button);
         const symbol = getComputedStyle(mark,'::before').content;
         if (!symbol || symbol==='none' || symbol==='normal') {
-            const glyphs={profile:'🪪',skills:'⚡',gear:'🛡',storage:'📦',vehicle:'🚙',party:'👥',intel:'⚑',base:'🌱',world:'◷',radio:'♫',settings:'⚙'};
+            const glyphs={profile:'🪪',skills:'⚡',gear:'🛡',storage:'📦',vehicle:'🚙',party:'👥',intel:'⚑',base:'🌱',world:'◷'};
             mark.className='lr-glyph'; mark.textContent=glyphs[id];
         }
     }
     function render() {
+        const selected=getPages();
+        if(active && !selected.includes(active)){active=null;filter.value='';}
+        for(const button of grid.children)button.hidden=!selected.includes(button.dataset.app);
         grid.hidden = !!active; detail.hidden = back.hidden = !active;
-        filter.hidden = !active || active==='radio';
+        filter.hidden = !active;
         matches.hidden = true;
-        const meters = nativeMeters(snapshot);
-        summary.textContent = pending ? '正在读取本卡资料…' : (!key ? '尚未打开聊天' :
-            (tables.size ? '已读取 '+tables.size+' 张卡内表' : '本局资料') + (partial ? ' · 部分世界书未能读取' : ''));
+        const meters = nativeMeters(snapshot,selected);
+        const visibleCount=[...tables.keys()].filter(id=>selected.includes(sheetPage(id))).length;
+        summary.textContent = !selected.length ? '可在下方「本局栏目」勾选要显示和生成的资料。' : pending ? '正在读取本卡资料…' : (!key ? '尚未打开聊天' :
+            (visibleCount ? '已读取 '+visibleCount+' 张卡内表' : '本局资料') + (partial ? ' · 部分世界书未能读取' : ''));
         const weather = records.find(e=>e.field==='天气')?.value ?? meters.get('world_status')?.find(row=>row[1]==='天气')?.[2];
-        if (!pending && weather) summary.textContent += ' · ' + weather;
+        if (selected.includes('world') && !pending && weather) summary.textContent += ' · ' + weather;
         reload.disabled = !key || pending;
         detail.replaceChildren();
         if (!active) return;
         const heading = node('h3',pages.find(([id])=>id===active)[1]); detail.append(heading);
-        if (active === 'radio') { detail.append(radio.box); return; }
         if (active === 'profile' && snapshot) {
             const ctx = snapshot;
             const character = ctx.characters?.[ctx.characterId]?.name || ctx.name2;
@@ -180,7 +130,9 @@ export function setupTerminal(root, getContext, getKey) {
     }
     async function sync(force=false) {
         const ctx = getContext(), nextKey = getKey();
-        if (!force && nextKey === key && !stale) return;
+        const selected=getPages(), selection=selected.join(',');
+        if (!force && nextKey === key && selection === loadedSelection && !stale) return;
+        loadedSelection=selection;
         stale=false;
         const serial = ++revision;
         if (nextKey !== key) { active = null; filter.value=''; records = []; tables = new Map(); }
@@ -188,7 +140,7 @@ export function setupTerminal(root, getContext, getKey) {
         render();
         if (!key) return;
         try {
-            const result = await currentTables(ctx);
+            const result = await currentTables(ctx,selected);
             if (serial !== revision || getKey()!==key) return;
             tables = result.tables; partial = result.partial;
         } catch { if (serial === revision) partial = true; }
@@ -196,17 +148,14 @@ export function setupTerminal(root, getContext, getKey) {
     }
     function refresh(state) {
         if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
-        const mode = root.querySelector('#lr-mode'), toggle = root.querySelector('#lr-enabled');
-        start.hidden = !key || (mode.value==='plus' && toggle.checked);
-        start.disabled = mode.disabled || toggle.disabled;
         const ctx = getContext();
         records = key && ctx?.chat ? Object.values((state ?? currentState(ctx.chat)).entries) : [];
-        if (active !== 'radio') render();
+        render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});
     function invalidate() {
         stale=true;
         if(root.querySelector('.lr-shell').open) refresh();
     }
-    return {refresh,invalidate,stop:radio.reset};
+    return {refresh,invalidate};
 }

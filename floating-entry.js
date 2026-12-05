@@ -1,47 +1,4 @@
-export const releaseLabel = 'larre v0.1.4';
-const visibilityKey = 'larreDice.mikuLauncher.visible';
-
-export function launcherVisible(settings) {
-    try {
-        const saved = globalThis.localStorage.getItem(visibilityKey);
-        if (saved === 'on' || saved === 'off') return saved === 'on';
-    } catch { /* Fall back to the account setting if browser storage is blocked. */ }
-    return settings?.showLauncher !== false;
-}
-
-export function saveLauncherVisible(settings, enabled) {
-    settings.showLauncher = enabled;
-    try { globalThis.localStorage.setItem(visibilityKey, enabled ? 'on' : 'off'); }
-    catch { /* SillyTavern also saves the preference with the extension settings. */ }
-}
-
-function bindDrag(button, open) {
-    let start = null;
-    let moved = false;
-    button.addEventListener('pointerdown', event => {
-        if (!event.isPrimary || event.button !== 0) return;
-        const rect = button.getBoundingClientRect();
-        start = { id:event.pointerId, x:event.clientX, y:event.clientY, left:rect.left, top:rect.top };
-        moved = false;
-        try { button.setPointerCapture?.(event.pointerId); } catch { /* Touch clicks still work without capture. */ }
-    });
-    button.addEventListener('pointermove', event => {
-        if (start?.id !== event.pointerId) return;
-        const dx = event.clientX - start.x, dy = event.clientY - start.y;
-        if (!moved && Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 12 : 6)) return;
-        moved = true;
-        button.style.left = 'clamp(4px, ' + ((start.left + dx) / innerWidth * 100) + 'vw, calc(100% - var(--lr-size) - 4px))';
-        button.style.top = 'clamp(4px, ' + ((start.top + dy) / innerHeight * 100) + 'vh, calc(100% - var(--lr-size) - 4px))';
-        button.style.right = button.style.bottom = 'auto';
-    });
-    button.addEventListener('lostpointercapture', () => { start = null; });
-    button.addEventListener('pointerup', () => { start = null; });
-    button.addEventListener('pointercancel', () => { start = null; moved = false; });
-    button.addEventListener('click', event => {
-        if (!moved || event.detail === 0) open();
-        moved = false;
-    });
-}
+export const releaseLabel = 'larre v0.1.5';
 
 function movableWindow(dialog, handle) {
     const key = 'larreDice.window.position';
@@ -94,23 +51,22 @@ function movableWindow(dialog, handle) {
     return restore;
 }
 
-// Both entrances use the same settings DOM, including unsaved input and log state.
 export function createFloatingEntry(panel, refresh) {
+    const menu = document.createElement('div');
+    menu.id = 'larre-wand';
+    menu.className = 'list-group-item flex-container flexGap5';
     const button = document.createElement('button');
-    button.id = 'lr-miku-launcher';
     button.type = 'button';
-    button.title = `打开 ${releaseLabel}（可拖动）`;
-    button.setAttribute('aria-label', '打开 larre 面板');
-    button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-controls', 'lr-settings-dialog');
-    button.hidden = true;
-    const icon = document.createElement('img');
-    icon.src = new URL('./snow-miku.png', import.meta.url).href;
-    icon.alt = '';
-    icon.draggable = false;
-    icon.addEventListener('error', () => { button.textContent = '🎲'; button.classList.add('lr-icon-fallback'); });
-    button.append(icon);
-
+    button.innerHTML = '<i class="fa-solid fa-dice-d20 extensionsMenuExtensionButton" aria-hidden="true"></i><span>larre骰子</span>';
+    button.title = '打开或收起 larre 浮窗';
+    button.setAttribute('aria-haspopup','dialog');
+    button.setAttribute('aria-controls','lr-settings-dialog');
+    button.setAttribute('aria-expanded','false');
+    const label = document.createElement('label');
+    label.textContent = '本局启用';
+    const toggle = document.createElement('input');
+    toggle.id='lr-enabled'; toggle.type='checkbox'; toggle.setAttribute('aria-label','本局启用 larre骰子');
+    label.append(toggle); menu.append(button,label);
     const dialog = document.createElement('dialog');
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
@@ -122,17 +78,11 @@ export function createFloatingEntry(panel, refresh) {
     const closeButton = dialog.querySelector('button');
     const shell = panel.querySelector('.lr-shell');
     const restorePosition = movableWindow(dialog, dialog.querySelector('header'));
-    let wasExpanded = false;
-    function dock() {
-        if (dialog.hasAttribute('open')) return;
-        const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings') || dialog;
-        if (panel.parentElement !== host) host.append(panel);
-    }
+    dialog.append(panel);
     function open() {
         if (dialog.hasAttribute('open')) return;
         mount();
-        wasExpanded = shell.open;
-        dialog.append(panel);
+        button.setAttribute('aria-expanded','true');
         shell.open = true;
         try { dialog.show(); }
         catch {
@@ -153,29 +103,25 @@ export function createFloatingEntry(panel, refresh) {
     dialog.addEventListener('keydown', event => {
         if (event.key === 'Escape') { event.stopPropagation(); close(); button.focus({preventScroll:true}); }
     });
-    // Native close events can wait for a painting opportunity in a background tab.
-    // Observe the actual modal state so the inline panel returns even before paint.
     new MutationObserver(() => {
-        if (!dialog.hasAttribute('open')) {
+        if (!dialog.open) {
             dialog.classList.remove('lr-window-fallback');
-            shell.open = wasExpanded;
-            dock();
+            shell.open = false;
+            button.setAttribute('aria-expanded','false');
         }
     }).observe(dialog, {attributes:true, attributeFilter:['open']});
-    bindDrag(button, open);
+    button.addEventListener('click',()=>dialog.open ? close() : open());
     function mount() {
         const container = document.fullscreenElement || document.body;
         if (dialog.parentElement !== container) container.append(dialog);
-        if (button.parentElement !== container) container.append(button);
+        const wand = document.getElementById('extensionsMenu');
+        if (wand && menu.parentElement !== wand) wand.append(menu);
     }
     mount();
-    document.addEventListener('fullscreenchange', mount);
-    dock();
-    // A theme can add or replace the settings column after the extension loaded.
-    new MutationObserver(() => {
-        if (!button.isConnected || !dialog.isConnected) mount();
-        if (!dialog.hasAttribute('open') && (!panel.isConnected || panel.parentElement === dialog)) dock();
-    }).observe(document.body, {childList:true, subtree:true});
+    document.addEventListener('fullscreenchange',mount);
+    new MutationObserver(()=>{
+        if(!menu.isConnected || !dialog.isConnected) mount();
+    }).observe(document.body,{childList:true,subtree:true});
     const status = dialog.querySelector('.lr-session-state');
-    return { button, open, close, setStatus(text) { status.textContent = text; } };
+    return {menu,toggle,open,close,setStatus(text){status.textContent=text;}};
 }

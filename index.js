@@ -7,7 +7,8 @@ import { workflowCandidates } from './workflow-position.js';
 import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
-import { createFloatingEntry, launcherVisible, releaseLabel, saveLauncherVisible } from './floating-entry.js';
+import { createFloatingEntry, releaseLabel } from './floating-entry.js';
+import {selectedPages} from './rpg-sheets.js';
 import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-host.js';
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
@@ -391,7 +392,7 @@ function receiveInline(ctx, msg, id, pending) {
         log(describeTurn(receipt));
     } catch (error) {
         const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
-        turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), reason};
+        turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), scope:inline.scope.key, reason};
         log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
     }
     if (item) ctx.updateMessageBlock?.(id, msg);
@@ -490,6 +491,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
     const mode = modeLabel(cfg);
     const profile = profileFor(cfg,key);
     const plus = profile.rpgMode === 'plus';
+    if (plus && !selectedPages(profile).length) return;
     const log = beginRun(cfg, key, generationNames[type] + ' · ' + mode, () => { persist(); renderRunLog(); });
     try {
         if (typeof ctx.setExtensionPrompt !== 'function') {
@@ -807,13 +809,11 @@ function renderRunLog() {
 
 function updateScope() {
     if (!root) return;
-    const visible = launcherVisible(initSettings());
-    root.querySelector('#lr-show-launcher').checked = visible;
     const count = root.querySelector('#lr-dice-limit');
     if (document.activeElement !== count) count.value = initSettings().diceLimit;
-    if (entry) entry.button.hidden = !extensionActive || !visible;
+    if (entry) entry.menu.hidden = !extensionActive;
     const key = chatKey();
-    const toggle = root.querySelector('#lr-enabled');
+    const toggle = entry.toggle;
     toggle.disabled = !key;
     toggle.checked = isEnabledHere();
     entry?.setStatus(!key ? '未选择聊天' : toggle.checked ? '探索中' : '本局未启用');
@@ -895,18 +895,15 @@ function buildUI() {
           <section class="lr-view" id="lr-log" role="tabpanel" aria-labelledby="lr-tab-log" tabindex="0" hidden>
             <div class="lr-log-status"></div><button id="lr-reroll" class="lr-btn" type="button">重新摇骰子</button><p class="lr-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="lr-log-list"></div>
           </section>
-          <div class="lr-onbar">
-            <div><b id="lr-enable-label">当前聊天启用</b><div id="lr-scope" class="lr-sub"></div></div>
-            <label class="lr-switch"><input id="lr-enabled" type="checkbox" aria-labelledby="lr-enable-label" /><span></span></label>
-          </div>
+          <div id="lr-scope" class="lr-sub"></div>
 
           <details class="lr-drawer lr-settings"><summary>玩法与设置</summary>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
+          <fieldset id="lr-columns"><legend>本局栏目</legend><small>调整勾选会切换到跑团玩法，只显示和生成所选栏目。</small><div id="lr-page-options"></div></fieldset>
           <section id="lr-campaign" hidden>
             <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>
             <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
           </section>
-          <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示悬浮窗</label>
           <label class="lr-limit">每楼备骰上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
           <p class="lr-help" id="lr-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
 
@@ -938,7 +935,7 @@ function buildUI() {
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
-    terminal = setupTerminal(root, context, chatKey);
+    terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null));
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         refreshTerminal:terminal.refresh,
         turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
@@ -948,14 +945,6 @@ function buildUI() {
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);
         e.target.value = cfg.diceLimit;
         persist();
-    });
-    root.querySelector('#lr-show-launcher').addEventListener('change', e => {
-        if (e.target.checked && entry) {
-            for (const side of ['left','right','top','bottom']) entry.button.style.removeProperty(side);
-        }
-        saveLauncherVisible(initSettings(), e.target.checked);
-        persist();
-        updateScope();
     });
     root.querySelector('#lr-reroll').addEventListener('click', rerollFloor);
     root.querySelector('#lr-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
@@ -990,7 +979,7 @@ function buildUI() {
             status.textContent = e.target.value.trim() ? '当前标签页已保存。' : '已清除。';
         } catch { status.textContent = '请先填写有效的接口地址，再输入密钥。'; e.target.value = ''; }
     });
-    root.querySelector('#lr-enabled').addEventListener('change', e => {
+    entry.toggle.addEventListener('change', e => {
         const cfg = initSettings(), key = chatKey();
         if (!cfg || !key) return;
         cfg.enabledChats[key] = e.target.checked;
@@ -1061,7 +1050,6 @@ export function onActivate() {
 export function onEnable() { extensionActive = true; onActivate(); init(); }
 export function onDisable() {
     extensionActive = false;
-    terminal?.stop();
     entry?.close();
     judgeJob?.abort(); finishPending(); clearInjection(); updateScope();
 }

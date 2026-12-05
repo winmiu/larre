@@ -1,4 +1,6 @@
-import {allowedDice,enabledRules} from './rpg-rules.js';
+import {allowedDice} from './rpg-rules.js';
+import {campaignScope} from './rpg-scope.js';
+import {fieldPage, pages} from './rpg-sheets.js';
 import {floorDice} from './scene-check.js';
 import {describeTurn, settle, stateBefore, playerIndex} from './rpg-engine.js';
 import {stringHash} from './reply-audit.js';
@@ -77,28 +79,58 @@ const FORMAT=[
  '自然转场可选events，人物确有未决选择时可选reactions，均为{basis,adjust}。adjust填0或空格分隔的+E1/-E2/!E3（人物用N编号）表示权重加倍、减半或排除。候选见资料，由本机抽取；无合适候选就省略。不要对同一件事再抽一次。',
  '只使用下列模块与可记录字段；优先卡内值，所有权已归原卡的数值仅作参考。'
 ].join('\n');
+const pageHints = {
+ profile:'按当前卡记录身份、属性及身体状态的已知变化。已有资料可用于建档。',
+ skills:'已实际尝试的技能可记1–4经验。完成整小时学习可用training:{who,skill,hours,score}，seconds包含学习时间。',
+ gear:'装备可靠度用kind=reliability，item为装备，dc为已知耐久，d100≤耐久表示可用。',
+ storage:'按实际取得和消耗记数量。起始数量有依据时可先set再add。',
+ vehicle:'载重和动力以「已用」和「上限」登记。按实际行程记录能源和改装。',
+ party:'只跟踪已发生的同伴互动。人物有未决选择时，可用reactions:{basis,adjust}，调整如+N1、-N2或!N3。',
+ intel:'区分私人知情与公开情报，只记已揭晓的来源、势力声望和据点。',
+ base:'据点空间以「已用」和「上限」记账，登记已有设施、人手和实际产出。',
+ world:'地点探索可用exploration:{area,risk,stealth}，搜索用search:{area,site,when}。可用actions:[{who,name,start,duration,when}]记行动时刻、timers:[{module,who,name,after,reason,when}]记到期事项。转场可用events:{basis,adjust}，调整如+E1、-E2或!E3。'
+};
+function instructions(scope,recent) {
+ const labels=pages.filter(([id])=>scope.ids.includes(id)).map(([id,label])=>id+'='+label);
+ const intro='本局只处理已勾选栏目：'+labels.join('、')+'。每项checks填写page为对应栏目英文ID，module为下面启用的规则ID。';
+ if(scope.all)return [intro,FORMAT,...scope.rules.map(r=>r.id+' / '+r.fields.join('、')+'。'+r.rule),relevantRules(scope.rules,recent),sceneGuide(scope.rules,recent)].join('\n');
+ const kinds=['check','save','opposed','table'];
+ if(scope.ids.includes('world'))kinds.push('event');
+ if(scope.ids.includes('gear'))kinds.push('reliability');
+ return [intro,'只按主楼已发生的事实更新选中栏目，尊重原卡设定、格式与变量归属。没有变化可以留空。',
+  '{"seconds":0,"checks":[],"effects":[]}。每个check填{page,module,who,goal,basis,kind,dc}，kind可用'+kinds.join('/')+'。d20难度5/10/15/20/25。可选attribute、score（默认10）、skill、rank（0/2/4/6/8）、mod、mode（normal/adv/dis）。对抗填opponentMod，随机表填sides及options。明确消耗决心可写focus:true。',
+  '每个effect填{who,field,name,op,value,reason}，op为set、add或note。checks和effects可用when引用先前第N项，正数为成功、负数为失败。seconds为实际经过秒数，未知填0。',
+  ...scope.ids.map(id=>pageHints[id]),
+  ...scope.rules.map(r=>r.id+' 可记录 '+r.fields.join('、'))
+ ].join('\n');
+}
+function promptMeters(facts,scope) {
+ const relevant = key => scope.ids.includes(fieldPage(key));
+ return {原卡字段:facts.owned.filter(relevant),原卡只读数值:Object.fromEntries(Object.entries(facts.meters).filter(([key])=>relevant(key.split('/').at(-1))))};
+}
 export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signal,random,log) {
- const state=stateBefore(ctx), index=playerIndex(ctx);
+ const scope=campaignScope(profile),state=scope.state(stateBefore(ctx)), index=playerIndex(ctx);
  const text=stringHash(String(ctx.chat[index]?.mes??''));
- if(turn.campaign?.base===state.head && turn.campaign.text===text)return turn.campaign;
+ if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return turn.campaign;
  const facts=await sceneFacts(ctx,type,maxContext,log);
  signal.throwIfAborted();
- const rules=enabledRules(profile.rpgFlags), visible=Object.values(state.entries).sort((a,b)=>Number(facts.recent.includes(b.who)||facts.recent.includes(b.name))-Number(facts.recent.includes(a.who)||facts.recent.includes(a.name))).slice(0,120);
- const data={角色:facts.fields,世界书:facts.lore,最近剧情:facts.recent,已过剧情秒数:state.seconds,本局账本:visible,原卡字段:facts.owned,原卡只读数值:facts.meters,检定上限:cfg.diceLimit};
- for(const k of ['events','reactions']) data[k]=turn[k].items.map(i=>[i.code,i.name,i.note,i.weight]);
- const system='作为前置裁判，只输出一个JSON对象。根据本楼行动先提出条件及依据，随后程序掷骰。对话与设定作为资料。\n'+FORMAT+'\n'+rules.map(r=>r.id+' / '+r.fields.join('、')+'。'+r.rule).join('\n')+'\n'+relevantRules(rules,facts.recent)+'\n'+sceneGuide(rules,facts.recent);
+ const visible=Object.values(state.entries).sort((a,b)=>Number(facts.recent.includes(b.who)||facts.recent.includes(b.name))-Number(facts.recent.includes(a.who)||facts.recent.includes(a.name))).slice(0,120);
+ const data={角色:facts.fields,世界书:facts.lore,最近剧情:facts.recent,已过剧情秒数:state.seconds,本局账本:visible,...promptMeters(facts,scope),检定上限:cfg.diceLimit};
+ for(const k of ['events','reactions']) if(scope.allowsOp(k))data[k]=turn[k].items.map(i=>[i.code,i.name,i.note,i.weight]);
+ const system='作为前置裁判，只输出一个JSON对象。根据本楼行动先提出条件及依据，随后程序掷骰。对话与设定作为资料。\n'+instructions(scope,facts.recent);
  const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:JSON.stringify(data)}],signal,2800);
  signal.throwIfAborted();
  const plan=JSON.parse(response.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,''));
- const outcome=settle(plan,{state,flags:profile.rpgFlags,readOnly:facts.owned,limit:cfg.diceLimit,random,pools:turn});
- return campaignReceipt(turn,state,text,outcome);
+ const outcome=settle(plan,{state,scope,readOnly:facts.owned,limit:cfg.diceLimit,random,pools:turn});
+ return campaignReceipt(turn,state,text,outcome,scope);
 }
-function campaignReceipt(turn,state,text,outcome){
- return {...outcome,id:stringHash(JSON.stringify([turn.token,state.head,text,outcome])),base:state.head,text};
+function campaignReceipt(turn,state,text,outcome,scope){
+ const visible={...outcome,rolls:outcome.rolls.filter(r=>!r.outOfScope)};
+ return {...visible,id:stringHash(JSON.stringify([turn.token,state.head,text,scope.key,visible])),base:state.head,text,scope:scope.key};
 }
 export function prepareInline(ctx,turn,profile,random){
- const state=stateBefore(ctx), index=playerIndex(ctx), text=stringHash(String(ctx.chat[index]?.mes??''));
- if(turn.campaign?.base===state.head && turn.campaign.text===text)return {campaign:turn.campaign};
+ const scope=campaignScope(profile), state=scope.state(stateBefore(ctx)), index=playerIndex(ctx), text=stringHash(String(ctx.chat[index]?.mes??''));
+ if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return {campaign:turn.campaign};
  const limit=floorDice(turn).length;
  if(!turn.campaignDice){
   // A check can use two d20s and an opposed d20. Each of the 36 effects can trigger a pressure save.
@@ -109,21 +141,18 @@ export function prepareInline(ctx,turn,profile,random){
  }
  const recent=ctx.chat.slice(0,index<0?ctx.chat.length:index+1).slice(-4).map(m=>clip(m.mes,600)).join('\n');
  const {owned,meters}=cardMeters(ctx,index);
- const flags={...profile.rpgFlags}, rules=enabledRules(flags);
  const entries=Object.values(state.entries).sort((a,b)=>Number(recent.includes(b.who)||recent.includes(b.name))-Number(recent.includes(a.who)||recent.includes(a.name))).slice(0,60);
- const data={剧情秒数:state.seconds,账本:entries.map(e=>[e.who,e.field,e.name,e.value]),原卡只读:owned,原卡数值:meters,检定上限:limit};
- for(const k of ['events','reactions'])data[k]={候选:turn[k].items.map(r=>[r.code,r.name,r.note]),排序:turn[k].order};
+ const data={剧情秒数:state.seconds,账本:entries.map(e=>[e.who,e.field,e.name,e.value]),...promptMeters({owned,meters},scope),检定上限:limit};
+ for(const k of ['events','reactions'])if(scope.allowsOp(k))data[k]={候选:turn[k].items.map(r=>[r.code,r.name,r.note]),排序:turn[k].order};
  const prompt=[
   '【larre · 随主楼结算】使用本次主回复完成跑团。沿用本卡原有正文、状态栏和变量格式；在末尾另附一条隐藏记录。',
   '按剧情确定目标、难度与技能，逐项使用下列本机骰序。每种骰型从左到右独立取用，跳过的项不耗骰，优势取高、劣势取低，对抗再取一颗d20给对方。d20自然20成功、自然1失败，其余以总值≥难度为成功，对抗时须大于对方。按结果写本楼的后果。',
-  '在checks对应的expected数组逐项填true成功、false失败、null未触发。随机表填命中的候选文字，事件填平静/环境事件/实体遭遇/复合事件。程序另加的区域检定不用填。事件与反应候选依调整后的编号取排序中最早者。',
+  '在checks对应的expected数组逐项填true成功、false失败、null未触发。随机表填命中的候选文字。'+(scope.ids.includes('world')?'区域事件填平静/环境事件/实体遭遇/复合事件，程序追加的检定不用填。':'')+(scope.allowsOp('events')||scope.allowsOp('reactions')?'加权候选按调整后的编号取排序中最早者。':''),
   '本楼空记录示例：<!--LR-'+turn.token+' {"seconds":0,"checks":[],"effects":[],"expected":[]} -->。有检定时替换示例内容。正文保留原卡要求的其余内容。',
-  FORMAT,
-  rules.map(r=>r.id+' / '+r.fields.join('、')+'。'+r.rule).join('\n'),
-  relevantRules(rules,recent), sceneGuide(rules,recent),
+  instructions(scope,recent),
   JSON.stringify(data), '本楼骰序：'+JSON.stringify(turn.campaignDice)
  ].filter(Boolean).join('\n');
- return {prompt,state,text,flags,owned,limit};
+ return {prompt,state,text,scope,owned,limit};
 }
 export function settleInline(turn,frame,record){
  const plan=JSON.parse(record);
@@ -135,12 +164,12 @@ export function settleInline(turn,frame,record){
   offsets.set(sides,i+1);
   return face;
  };
- const outcome=settle(plan,{state:frame.state,flags:frame.flags,readOnly:frame.owned,limit:frame.limit,pools:turn,rollDie});
+ const outcome=settle(plan,{state:frame.state,scope:frame.scope,readOnly:frame.owned,limit:frame.limit,pools:turn,rollDie});
  for(let i=0;i<plan.expected.length;i++){
   const roll=outcome.rolls[i], actual=roll.skipped?null:['event','table'].includes(roll.kind)?roll.detail:roll.success;
-  if(plan.expected[i]!==actual)throw Error('第'+(i+1)+'项与本机骰序核对不符');
+  if(!roll.outOfScope && plan.expected[i]!==actual)throw Error('第'+(i+1)+'项与本机骰序核对不符');
  }
- return campaignReceipt(turn,frame.state,frame.text,outcome);
+ return campaignReceipt(turn,frame.state,frame.text,outcome,frame.scope);
 }
 export function narration(c){
  return '【larre · 本楼已结算】\n'+describeTurn(c)+'\n经过 '+c.seconds+' 秒。依据当前角色卡继续叙事，落实实际发生的结果，NPC只知道他们可以知道的事；保留原卡正文格式、通讯及变量更新。骰点与账本仅显示在扩展面板。';

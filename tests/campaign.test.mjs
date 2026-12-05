@@ -14,7 +14,7 @@ const change=(x={})=>({who,field:'物品',name:'邀请函',op:'add',value:1,reas
 const run=(checks,effects,options={},extra={})=>settle({checks,effects,...extra},{state:newState(),random:()=>.53,...options});
 
 test('terminal maps 22 native sheet formats and carries public card values without inventing records',async()=>{
- assert.equal(pages.length,11);assert.equal(sheets.length,22);
+ assert.equal(pages.length,9);assert.equal(sheets.length,22);
  for(const group of enabledRules({life:true})) for(const field of group.fields) assert.ok(fieldSheet(field),field);
  const md={name:'汇总',content:'# 仓库表\n|物品|数量|\n|---|---|\n|纸张|3|'};
  const json={content:JSON.stringify({chatSheets:{sheet_alt:{name:'仓库表',content:[['物品','数量'],['纸张','3']]}}})};
@@ -81,7 +81,7 @@ test('current native lore is scanned, disabled embedded rules do not enter fallb
  assert.equal((await sceneFacts(ctx,'normal',8000)).lore,'门房认识玩家');
 });
 test('real generation interceptor prepares one judge request, preserves floor on retries, commits after narration, isolates chats',async()=>{
- const key='char:card.png:one';const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',rpgJudge:true,events:[],reactions:[]}},judgeRoute:'main'};
+ const key='char:card.png:one';const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',rpgPages:pages.map(p=>p[0]),rpgJudge:true,events:[],reactions:[]}},judgeRoute:'main'};
  let requests=0, persisted=0,fail=true;
  const events=new EventEmitter();
  const ctx={chatId:'one',characterId:0,characters:[{avatar:'card.png',data:{description:'乐谱修复师'}}],chat:[{is_user:true,mes:'检查邀请函'}],
@@ -101,7 +101,7 @@ test('real generation interceptor prepares one judge request, preserves floor on
 
 test('default RPG uses only the main reply, rejects missing or conflicting records, and locks the valid swipe',async()=>{
  const key='char:card.png:one';
- const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',events:[],reactions:[]}},
+ const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',rpgPages:pages.map(p=>p[0]),events:[],reactions:[]}},
   judgeEnabled:true,judgeRoute:'custom',judgeAddress:'https://unused.invalid'};
  const events=new EventEmitter(), unexpected=[];
  const forbidden=name=>()=>{unexpected.push(name);throw Error(name);};
@@ -152,4 +152,35 @@ test('inline dice queues are independent by die type and survive a JSON round tr
  assert.equal(prepareInline(ctx,saved,{},()=>{throw Error('unexpected redraw');}).prompt,frame.prompt);
  const result=settleInline(saved,frame,JSON.stringify(plan));assert.deepEqual(result.rolls[1].dice,[20,20]);assert.equal(result.rolls[0].total,6);assert.ok(result.rolls[2].skipped);
  assert.throws(()=>settleInline(saved,frame,JSON.stringify({...plan,expected:['来信',true,null]})),/核对不符/);
+});
+
+test('selected pages constrain prompts, dice consumption, dependent effects, timers and cached narration',()=>{
+ const ctx={chat:[{is_user:true,mes:'查看自己的状态'}]},turn={token:'0123456789abcdef',dice:[5,15,80,40],events:{items:[],order:[]},reactions:{items:[],order:[]}};
+ const frame=prepareInline(ctx,turn,{},()=>.5);assert.match(frame.prompt,/profile=个人档案/);
+ assert.doesNotMatch(frame.prompt,/载具改装|基地农牧|训练经验|物资仓库|探索与遭遇|"events"|"reactions"/);
+ const plan={checks:[check({page:'skills'}),check({page:'profile',dc:10}),check({page:'profile',when:-1})],expected:[true,true,null],
+  effects:[change(),change({field:'档案',name:'身份',op:'note',value:'来访者'}),change({field:'属性',name:'意志',value:1,when:-1})],
+  training:{who,skill:'观察',hours:1,score:12},exploration:{area:'甲',risk:2},timers:[{module:'growth',who,name:'测试',after:2,reason:'旧事项'}],seconds:3600};
+ const c=settleInline(turn,frame,JSON.stringify(plan));assert.deepEqual(c.rolls.filter(r=>!r.skipped).map(r=>r.dice),[[11]]);
+ assert.deepEqual(c.changes.map(e=>e.field),['档案']);assert.equal(c.notes.length,0);turn.campaign=c;
+ assert.equal(prepareInline(ctx,turn,{},()=>.1).campaign,c);
+ const other=prepareInline(ctx,turn,{rpgPages:['storage']},()=>.1);assert.ok(other.prompt);assert.doesNotMatch(other.prompt,/profile=|本楼已结算/);
+ const s=settleInline(turn,other,JSON.stringify({checks:[],effects:[change(),...plan.effects.slice(1)],expected:[]}));assert.deepEqual(s.changes.map(e=>e.field),['物品']);
+ const multiple=prepareInline(ctx,turn,{rpgPages:['skills','vehicle']},()=>.1);assert.match(multiple.prompt,/skills=能力技能、vehicle=载具改装/);
+ const guarded=settleInline(turn,multiple,JSON.stringify({checks:[check({page:'base',module:'home'}),check({page:'skills',dc:10})],expected:[false,true],effects:[]}));
+ assert.equal(guarded.rolls.length,1);assert.deepEqual(guarded.rolls[0].dice,[11]);
+});
+test('empty page selection bypasses pre-judge and main injection, even when the judge is on',async()=>{
+ const key='char:c.png:c', cfg={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',rpgJudge:true,rpgPages:[]}}};
+ const calls=[];const ctx={chatId:'c',characterId:0,characters:[{avatar:'c.png'}],chat:[{is_user:true,mes:'发言'}],extensionSettings:{larre_winmiu_v1:cfg},extensionPrompts:{},eventSource:new EventEmitter(),eventTypes:{},setExtensionPrompt:()=>calls.push('inject'),generateRaw:()=>calls.push('judge')};
+ globalThis.SillyTavern={getContext:()=>ctx};globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+ (await import('../index.js?empty-pages')).onActivate();await globalThis.LarreDiceIndependentInterceptor([],8000,()=>calls.push('abort'),'normal');
+ assert.deepEqual(calls,[]);assert.equal(ctx.chat[0].extra,undefined);assert.deepEqual((await currentTables(ctx,[])).tables.size,0);
+});
+test('pre-judge and home data apply the same page selection',async()=>{
+ const {prepareCampaign}=await import('../rpg-host.js');let calls=0;const turn={token:'0123456789abcdef',dice:[5],events:{items:[],order:[]},reactions:{items:[],order:[]}};
+ const ctx={chat:[{is_user:true,mes:'查阅纸张'}],generateRaw:async req=>{calls++;assert.match(req.prompt[0].content,/storage=物资仓库/);assert.doesNotMatch(req.prompt[0].content,/基地农牧|个人档案|exploration:/);return JSON.stringify({checks:[],effects:[change(),change({field:'信任'})]});}};
+ const r=await prepareCampaign(ctx,{judgeRoute:'main',diceLimit:5},turn,{rpgPages:['storage']},'normal',8000,new AbortController().signal,()=>.5);assert.equal(calls,1);assert.deepEqual(r.changes.map(e=>e.field),['物品']);
+ const card={data:{character_book:{entries:[{name:'仓库表',content:'|物品|数量|\n|---|---|\n|纸张|3|'},{name:'主角状态表',content:'|姓名|称号|\n|---|---|\n|甲|读者|'}]}}};
+ assert.deepEqual([...(await currentTables({characters:[card],characterId:0},['profile'])).tables.keys()],['protagonist_status']);
 });
