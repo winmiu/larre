@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.1';
+export const releaseLabel = 'larre v0.1.2';
 const visibilityKey = 'larreDice.mikuLauncher.visible';
 
 export function launcherVisible(settings) {
@@ -63,10 +63,11 @@ export function createFloatingEntry(panel, refresh) {
     const dialog = document.createElement('dialog');
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
-    dialog.innerHTML = `<header><strong id="lr-dialog-title">${releaseLabel}</strong><button type="button" aria-label="关闭 larre 面板">×</button></header>`;
-    const portrait=icon.cloneNode();
-    portrait.className='lr-portrait';
-    dialog.querySelector('header').prepend(portrait);
+    dialog.innerHTML = `<header class="lr-banner">
+        <h2 id="lr-dialog-title">larre <small>${releaseLabel.split(' ')[1]}</small></h2>
+        <button type="button" aria-label="关闭 larre 面板">×</button>
+        <span class="lr-session-state"></span>
+    </header>`;
     const closeButton = dialog.querySelector('button');
     const shell = panel.querySelector('.lr-shell');
     let wasExpanded = false;
@@ -122,5 +123,6 @@ export function createFloatingEntry(panel, refresh) {
         if (!button.isConnected || !dialog.isConnected) mount();
         if (!dialog.hasAttribute('open') && (!panel.isConnected || panel.parentElement === dialog)) dock();
     }).observe(document.body, {childList:true, subtree:true});
-    return { button, open, close };
+    const status = dialog.querySelector('.lr-session-state');
+    return { button, open, close, setStatus(text) { status.textContent = text; } };
 }

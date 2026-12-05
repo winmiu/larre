@@ -271,14 +271,15 @@ function validTurn(turn) {
 }
 
 // Bind the draw to the surviving player message, even when replies are deleted or regenerated.
-function currentFloor(ctx, cfg, key) {
+function currentFloor(ctx, cfg, key, initialize = true) {
     const index = ctx.chat.findLastIndex(message => message?.is_user);
     if (index >= 0) {
         const player = ctx.chat[index];
-        player.extra ??= {};
+        if (initialize) player.extra ??= {};
         return {owner:player.extra, label:'玩家消息 #' + (index + 1)};
     }
     if (ctx.chatMetadata) return {owner:ctx.chatMetadata, label:'开场'};
+    if (!initialize) return {owner:cfg.openings?.[key], label:'开场'};
     cfg.openings ??= {};
     return {owner:cfg.openings[key] ??= {}, label:'开场'};
 }
@@ -321,6 +322,8 @@ async function rerollFloor() {
         else log(label + ' · 第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。下次生成按序取用。');
     } catch {
         log('未能保存本楼重掷，请检查当前聊天。', 'error');
+    } finally {
+        renderCampaign?.();
     }
 }
 
@@ -418,6 +421,7 @@ function receiveVerdict(id, type) {
     }
     ctx.saveMetadataDebounced?.();
     if (item) ctx.updateMessageBlock?.(id, msg);
+    renderCampaign?.();
 }
 
 function logDiceUsage(turn, log) {
@@ -543,6 +547,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         clearInjection();
         if (cfg.judgeEnabled || plus) abort(true);
         log('准备或写入正文输入失败，请检查酒馆版本。', 'error');
+    } finally {
+        renderCampaign?.();
     }
 };
 
@@ -718,7 +724,7 @@ function updatePercentages() {
 
 function renderRunLog() {
     const drawer = root?.querySelector('#lr-log');
-    if (!drawer?.open) return;
+    if (!drawer || drawer.hidden) return;
     const key = chatKey(), cfg = initSettings();
     const status = drawer.querySelector('.lr-log-status');
     const list = drawer.querySelector('.lr-log-list');
@@ -763,6 +769,7 @@ function updateScope() {
     const toggle = root.querySelector('#lr-enabled');
     toggle.disabled = !key;
     toggle.checked = isEnabledHere();
+    entry?.setStatus(!key ? '未选择聊天' : toggle.checked ? '探索中' : '本局未启用');
     updateRerollButton();
     renderCampaign?.();
     renderJudgeControls();
@@ -826,22 +833,34 @@ function buildUI() {
       <details class="lr-shell">
         <summary class="lr-title"><span aria-hidden="true">🎲</span> ${releaseLabel} <span class="lr-fold" aria-hidden="true">⌄</span></summary>
         <div class="lr-content">
+          <div class="lr-tabs" role="tablist" aria-label="本局面板">
+            <button type="button" role="tab" id="lr-tab-turn" aria-selected="true" aria-controls="lr-turn">本楼结算</button>
+            <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
+            <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
+          </div>
+          <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0">
+            <div id="lr-outcomes"></div><div id="lr-last"></div>
+          </section>
+          <section class="lr-view" id="lr-ledger" role="tabpanel" aria-labelledby="lr-tab-ledger" tabindex="0" hidden>
+            <small id="lr-elapsed"></small><div id="lr-sheet"></div>
+          </section>
+          <section class="lr-view" id="lr-log" role="tabpanel" aria-labelledby="lr-tab-log" tabindex="0" hidden>
+            <div class="lr-log-status"></div><button id="lr-reroll" class="lr-btn" type="button">重新摇骰子</button><p class="lr-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="lr-log-list"></div>
+          </section>
           <div class="lr-onbar">
             <div><b id="lr-enable-label">当前聊天启用</b><div id="lr-scope" class="lr-sub"></div></div>
             <label class="lr-switch"><input id="lr-enabled" type="checkbox" aria-labelledby="lr-enable-label" /><span></span></label>
           </div>
 
+          <details class="lr-drawer lr-settings"><summary>玩法与设置</summary>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
           <section id="lr-campaign" hidden>
             <p class="lr-help">新楼先请裁判读取本卡与世界书，再由本机掷骰。首次结算共两次模型请求，同楼重写复用结果。</p>
             <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
-            <details class="lr-drawer"><summary>本局账本</summary><small id="lr-elapsed"></small><pre id="lr-sheet"></pre></details>
-            <details class="lr-drawer"><summary>本楼结算</summary><pre id="lr-last"></pre></details>
           </section>
           <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示悬浮窗</label>
           <label class="lr-limit">每楼备骰上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
           <p class="lr-help" id="lr-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
-          <details class="lr-drawer" id="lr-log"><summary>运行日志</summary><div class="lr-log-status"></div><button id="lr-reroll" class="lr-btn" type="button">重新摇骰子</button><p class="lr-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="lr-log-list"></div></details>
 
           <details class="lr-drawer" id="lr-connection"><summary>独立裁判</summary>
             <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
@@ -866,12 +885,14 @@ function buildUI() {
             <small>借鉴名单 · <a href="https://github.com/khangdh0202/SillyTavern-DiceWeaver" target="_blank" rel="noopener noreferrer">DiceWeaver</a>、<a href="https://github.com/brucestarkallen/SillyTavern-Arbiter-Fight-and-Battle" target="_blank" rel="noopener noreferrer">SillyTavern Arbiter</a></small>
             <small class="lr-signature">winmiu</small>
           </footer>
+          </details>
         </div>
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
-        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},busy:floorBusy});
+        turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
+        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},busy:floorBusy,showLog:renderRunLog});
     root.querySelector('#lr-dice-limit').addEventListener('change', e => {
         const cfg = initSettings();
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);
@@ -886,7 +907,6 @@ function buildUI() {
         persist();
         updateScope();
     });
-    root.querySelector('#lr-log').addEventListener('toggle', renderRunLog);
     root.querySelector('#lr-reroll').addEventListener('click', rerollFloor);
     root.querySelector('#lr-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
     root.querySelector('#lr-judge-on').addEventListener('change', e => {

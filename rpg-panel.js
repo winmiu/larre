@@ -1,31 +1,121 @@
-import {RULES} from './rpg-rules.js';
-import {currentState,describeTurn,playerIndex} from './rpg-engine.js';
+import { RULES } from './rpg-rules.js';
+import { currentState, describeTurn, playerIndex, stateBefore } from './rpg-engine.js';
+import { stringHash } from './reply-audit.js';
+import { briefVerdict, floorDice } from './scene-check.js';
 
-export function setupCampaignPanel(root, {ctx,profile,save,changed,busy}) {
- const controls=root.querySelector('#lr-campaign');
- const select=root.querySelector('#lr-mode');
- const rules=root.querySelector('#lr-rules');
- const sheet=root.querySelector('#lr-sheet');
- const last=root.querySelector('#lr-last');
- for (const module of RULES) {
-  const label=document.createElement('label'), item=document.createElement('input');
-  item.type='checkbox';item.dataset.rule=module.id;label.append(item,document.createTextNode(module.label));rules.append(label);
-  item.addEventListener('change',()=>{
-   const p=profile();if(!p)return;p.rpgFlags??={};p.rpgFlags[module.id]=item.checked;save();changed();
-  });
- }
- select.addEventListener('change',()=>{const p=profile();if(!p)return;p.rpgMode=select.value;save();changed();});
- function render(){
-  const p=profile(), context=ctx();select.value=p?.rpgMode??'classic';select.disabled=!p||busy();
-  controls.hidden=select.value!=='plus';
-  if(controls.hidden||!p)return;
-  for(const mod of RULES){const item=rules.querySelector('[data-rule="'+mod.id+'"]');item.checked=p.rpgFlags?.[mod.id]??!mod.optional;item.disabled=busy();}
-  const state=currentState(context.chat);
-  const floor=context.chat[playerIndex(context)]?.extra?.larreDiceFloorV2?.campaign;
-  last.textContent=floor?describeTurn(floor):'尚未结算。';
-  const entries=Object.values(state.entries);
-  sheet.textContent=entries.length?entries.map(e=>e.who+' · '+e.field+' / '+e.name+'　'+e.value).join('\n'):'这局还没有记录。';
-  root.querySelector('#lr-elapsed').textContent='已过剧情时间 '+state.seconds+' 秒';
- }
- return render;
+function bindTabs(root, showLog) {
+    const tabs = [...root.querySelectorAll('[role="tab"]')];
+    function select(next) {
+        for (const tab of tabs) {
+            const active = tab === next;
+            tab.setAttribute('aria-selected', String(active));
+            tab.tabIndex = active ? 0 : -1;
+            root.querySelector('#' + tab.getAttribute('aria-controls')).hidden = !active;
+        }
+        showLog();
+    }
+    tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => select(tab));
+        tab.addEventListener('keydown', event => {
+            const index = {ArrowLeft:(i + tabs.length - 1) % tabs.length, ArrowRight:(i + 1) % tabs.length, Home:0, End:tabs.length - 1}[event.key];
+            if (index === undefined) return;
+            event.preventDefault();
+            select(tabs[index]);
+            tabs[index].focus();
+        });
+    });
+}
+
+function rollCard(roll) {
+    const card = document.createElement('article');
+    card.className = 'lr-roll';
+    const title = document.createElement('strong');
+    title.textContent = [roll.who, roll.name].filter(Boolean).join(' · ');
+    const result = document.createElement('div');
+    result.className = 'lr-result';
+    const number = document.createElement('b');
+    number.textContent = roll.total;
+    const verdict = document.createElement('strong');
+    verdict.textContent = roll.detail || (roll.success ? '成功' : '失败');
+    const formula = document.createElement('small');
+    formula.textContent = ['d' + roll.faces + ' · ' + roll.dice.join('、'),
+        roll.dc == null ? '' : '难度 ' + roll.dc].filter(Boolean).join('　/　');
+    result.append(number, verdict);
+    card.append(title, result, formula);
+    return card;
+}
+
+export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, busy, showLog }) {
+    const controls = root.querySelector('#lr-campaign');
+    const mode = root.querySelector('#lr-mode');
+    const rules = root.querySelector('#lr-rules');
+    const outcomes = root.querySelector('#lr-outcomes');
+    const last = root.querySelector('#lr-last');
+    const sheet = root.querySelector('#lr-sheet');
+    const elapsed = root.querySelector('#lr-elapsed');
+    bindTabs(root, showLog);
+    for (const rule of RULES) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.rule = rule.id;
+        label.append(input, document.createTextNode(rule.label));
+        rules.append(label);
+        input.addEventListener('change', () => {
+            const p = profile();
+            if (!p) return;
+            p.rpgFlags ??= {};
+            p.rpgFlags[rule.id] = input.checked;
+            save();
+            changed();
+        });
+    }
+    mode.addEventListener('change', () => {
+        const p = profile();
+        if (!p) return;
+        p.rpgMode = mode.value;
+        save();
+        changed();
+    });
+    return function render() {
+        const p = profile();
+        mode.value = p?.rpgMode ?? 'classic';
+        mode.disabled = !p || busy();
+        controls.hidden = mode.value !== 'plus';
+        outcomes.replaceChildren();
+        elapsed.textContent = '';
+        if (!p) {
+            sheet.textContent = last.textContent = '打开一个聊天后即可查看。';
+            return;
+        }
+        const floor = turn();
+        if (controls.hidden) {
+            last.textContent = Array.isArray(floor?.verdict) && floor.verdict.length
+                ? floor.verdict.map(briefVerdict).join('\n')
+                : floor?.die ? '本楼备骰 · d100　' + floorDice(floor).join('、') : '本楼还没有掷骰。';
+            sheet.textContent = '经典公平骰的记录可在「运行日志」查看。切换到 larre 玩法后，这里会记录剧情变化。';
+            return;
+        }
+        for (const rule of RULES) {
+            const input = rules.querySelector('[data-rule="' + rule.id + '"]');
+            input.checked = p.rpgFlags?.[rule.id] ?? !rule.optional;
+            input.disabled = busy();
+        }
+        const context = ctx();
+        const state = currentState(context.chat);
+        const entries = Object.values(state.entries);
+        sheet.textContent = entries.length ? entries.map(e => e.who + ' · ' + e.field + ' / ' + e.name + '　' + e.value).join('\n') : '这局还没有记录。';
+        elapsed.textContent = '已过剧情时间 ' + state.seconds + ' 秒';
+        const campaign = floor?.campaign;
+        const player = context.chat[playerIndex(context)];
+        if (!campaign || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {
+            last.textContent = '本楼尚未结算。';
+            return;
+        }
+        const checks = campaign.rolls.filter(roll => !roll.skipped);
+        outcomes.replaceChildren(...checks.map(rollCard));
+        const skipped = campaign.rolls.filter(roll => roll.skipped);
+        last.textContent = !checks.length || skipped.length || campaign.changes.length || campaign.notes.length
+            ? describeTurn({ ...campaign, rolls:skipped }) : '';
+    };
 }

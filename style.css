@@ -86,40 +86,74 @@
 #lr-miku-launcher:active { cursor: grabbing; }
 #lr-miku-launcher:focus-visible { outline: 2px solid #5ce3d8; outline-offset: 3px; }
 #lr-settings-dialog {
-  width: min(420px, calc(100vw - 24px)); max-height: 80vh; max-height: 80dvh; margin: auto; padding: 0;
-  overflow: auto; border: 1px solid var(--SmartThemeBorderColor, #767079); border-radius: 12px;
-  background: var(--SmartThemeBlurTintColor, #24252c); color: var(--SmartThemeBodyColor, #eee);
-  box-shadow: 0 10px 40px #18151d55; overscroll-behavior: contain;
+  width: min(420px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+  max-height: 86vh; max-height: 86dvh; margin: auto; padding: 0; box-sizing: border-box;
+  overflow: auto; overscroll-behavior: contain; color-scheme: light;
+  color: #3a2738; background: rgba(209, 197, 210, .90);
+  border: 1px solid #ab98ac; border-radius: 16px;
+  box-shadow: 0 14px 46px #21142455; text-shadow: none;
+  backdrop-filter: blur(10px);
 }
 #lr-settings-dialog:not([open]) { display: none; }
 #lr-settings-dialog.lr-window-fallback[open] { display: block; position: fixed; inset: auto; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 40011; }
-#lr-settings-dialog::backdrop { background: #10101866; }
-#lr-settings-dialog > header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; background: var(--SmartThemeBlurTintColor, #24252c); backdrop-filter: blur(12px); }
-#lr-settings-dialog > header button { color: inherit; font: inherit; font-size: 1.45em; border: 0; border-radius: 5px; background: transparent; min-width: 36px; min-height: 36px; cursor: pointer; }
-#lr-settings-dialog #larre-root { margin: 0; }
-#lr-settings-dialog .lr-shell { border: 0; }
-#lr-settings-dialog .lr-title { display: none; }
+#lr-settings-dialog::backdrop { background: #241b2d55; }
+#lr-settings-dialog .lr-banner {
+  position: relative; isolation: isolate; overflow: hidden; display: grid;
+  grid-template-columns: 1fr auto; grid-template-rows: 1fr auto; align-items: start;
+  height: clamp(116px, 32vw, 144px); padding: 13px 14px 11px 18px; box-sizing: border-box;
+  color: #312131; background: rgba(168, 151, 174, .60);
+}
+#lr-settings-dialog .lr-banner::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: url('./dice-rose.jpg') center center / cover no-repeat; opacity: .79;
+}
+#lr-settings-dialog #lr-dialog-title {
+  margin: 0; padding: 0; border: 0; color: inherit; text-shadow: none;
+  font: 400 clamp(32px, 9vw, 42px)/.98 Georgia, 'Times New Roman', serif; letter-spacing: .06em;
+}
+#lr-settings-dialog #lr-dialog-title small { display: block; margin-top: 5px; color: inherit; font: 500 12px/1.2 system-ui,sans-serif; letter-spacing: .08em; }
+#lr-settings-dialog .lr-banner button {
+  display: grid; place-items: center; align-self: start; min-width: 40px; min-height: 40px;
+  padding: 0; border: 0; border-radius: 50%; color: #392538; background: #dccbd5e6;
+  font: 26px/1 system-ui,sans-serif; cursor: pointer;
+}
+#lr-settings-dialog .lr-session-state { grid-column: 1/-1; font: 600 13px/1.5 system-ui,sans-serif; }
+#lr-settings-dialog .lr-session-state::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #714561; vertical-align: .08em; }
 #larre-root .lr-launcher-choice { display: flex; align-items: center; gap: 6px; margin: 8px 2px; cursor: pointer; }
 #larre-root .lr-limit { display: flex; align-items: center; gap: .7em; margin: 8px 2px 0; }
 #larre-root .lr-limit input { width: 4.4em; text-align: center; }
 
 #lr-miku-launcher { bottom: max(28vh, calc(138px + env(safe-area-inset-bottom))); }
-#lr-settings-dialog {
-  width: min(460px, calc(100vw - 20px)); color: #e7f5ff; color-scheme: dark;
-  background: #102438; border: 1px solid #5c92aa; border-radius: 16px;
-  box-shadow: 0 18px 70px #08101c70;
-}
-#lr-settings-dialog > header {
-  justify-content: flex-start; gap: 12px; min-height: 64px;
-  background: linear-gradient(110deg,#214c66,#182e48 70%); border-bottom: 1px solid #5c93ad70;
-}
-#lr-settings-dialog > header strong { font-size: 17px; letter-spacing: .06em; color: #f3fbff; }
-#lr-settings-dialog > header button {margin-left:auto; color:#d4edff;}
-#lr-settings-dialog .lr-portrait {width:44px;height:44px;image-rendering:pixelated;}
 #lr-settings-dialog #larre-root {
-  --SmartThemeBodyColor: #e4f0fb; --SmartThemeBlurTintColor:#142b40;
-  --SmartThemeBorderColor:#3c6279; --lr-line:#37566e; --lr-soft:#142b40;
-  color:#e4f0fb; font-family:"Microsoft YaHei UI",system-ui,sans-serif;
+  --SmartThemeBodyColor: #352435; --SmartThemeBlurTintColor:#d2c6d3;
+  --SmartThemeBorderColor:#aa96a8; --lr-line:#b29fad; --lr-soft:transparent; --lr-accent:#673858;
+  margin: 0; color:var(--SmartThemeBodyColor); font-family:"Microsoft YaHei UI",system-ui,sans-serif;
+}
+#lr-settings-dialog #larre-root .lr-shell { border: 0; border-radius: 0; }
+#lr-settings-dialog #larre-root .lr-title { display: none; }
+#lr-settings-dialog #larre-root .lr-content { padding: 0 16px 9px; border: 0; }
+#lr-settings-dialog #larre-root .lr-content > .lr-onbar { border: 0; border-top: 1px solid var(--lr-line); border-radius: 0; background: transparent; padding: 10px 0 5px; }
+#lr-settings-dialog #larre-root .lr-sub { opacity: 1; color: #503d50; }
+#lr-settings-dialog #larre-root .lr-switch input:checked + span { background: #764465; }
+#lr-settings-dialog #larre-root input[type="checkbox"] { accent-color: #764465; }
+#lr-settings-dialog #larre-root .lr-settings { border: 0; }
+#lr-settings-dialog #larre-root .lr-settings > summary { font-size: 12px; color: #503d50; }
+#lr-settings-dialog :focus-visible { outline: 2px solid #64345e; outline-offset: -2px; }
+#larre-root .lr-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
+#larre-root .lr-tabs button {
+  min-width: 0; min-height: 44px; padding: 5px 2px; margin: 0; border: 0; border-radius: 0;
+  border-bottom: 2px solid transparent; color: inherit; background: transparent; font: inherit; cursor: pointer;
+}
+#larre-root .lr-tabs button[aria-selected="true"] { color: var(--lr-accent); border-bottom-color: currentColor; font-weight: 650; }
+#larre-root .lr-view { min-height: 5.4rem; max-height: 36vh; max-height: 36dvh; padding: 12px 1px; overflow: auto; overflow-wrap: anywhere; }
+#larre-root .lr-roll { padding: 3px 0 9px; }
+#larre-root .lr-roll + .lr-roll { border-top: 1px solid var(--lr-line); padding-top: 9px; }
+#larre-root .lr-roll > strong { font: 600 16px/1.5 'Songti SC','SimSun',serif; }
+#larre-root .lr-result { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; color: var(--lr-accent); }
+#larre-root .lr-result b { font: italic 36px/1.15 Georgia,serif; }
+#larre-root .lr-roll small { display: block; line-height: 1.6; font-size: 12px; }
+@media (max-height: 480px) {
+  #lr-settings-dialog .lr-banner { height: 92px; padding-block: 7px; }
 }
 #larre-root #lr-campaign[hidden] {display:none;}
 #larre-root #lr-rules {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:.6em 0;}
