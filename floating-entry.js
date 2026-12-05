@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.6';
+export const releaseLabel = 'larre v0.1.7';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -105,16 +105,9 @@ export function createFloatingEntry(panel, refresh) {
     button.setAttribute('aria-haspopup','dialog');
     button.setAttribute('aria-controls','lr-settings-dialog');
     button.setAttribute('aria-expanded','false');
-    const label = document.createElement('label');
-    label.textContent = '本局启用';
-    const toggle = document.createElement('input');
-    toggle.id='lr-enabled'; toggle.type='checkbox'; toggle.setAttribute('aria-label','本局启用 larre骰子');
-    const ballLabel = document.createElement('label');
-    ballLabel.textContent = '悬浮球';
-    const ballToggle = document.createElement('input');
-    ballToggle.type='checkbox'; ballToggle.checked=true;
-    ballToggle.setAttribute('aria-label','显示 larre 悬浮球');
-    label.append(toggle); ballLabel.append(ballToggle); menu.append(button,label,ballLabel);
+    menu.append(button);
+    const toggle = panel.querySelector('#lr-enabled');
+    const ballToggle = panel.querySelector('#lr-show-ball');
     const ball = document.createElement('button');
     ball.id='lr-miku-launcher'; ball.type='button'; ball.title='larre · 点击展开，拖动移位';
     ball.setAttribute('aria-label','打开或收起 larre 浮窗');

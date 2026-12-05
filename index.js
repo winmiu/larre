@@ -900,6 +900,8 @@ function buildUI() {
           <div id="lr-scope" class="lr-sub"></div>
 
           <details class="lr-drawer lr-settings"><summary>玩法与设置</summary>
+          <label class="lr-onbar">本局启用<span class="lr-switch"><input id="lr-enabled" type="checkbox"><span aria-hidden="true"></span></span></label>
+          <label class="lr-onbar">显示悬浮球<span class="lr-switch"><input id="lr-show-ball" type="checkbox" checked><span aria-hidden="true"></span></span></label>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
           <fieldset id="lr-columns"><legend>本局栏目</legend><small>调整勾选会切换到跑团玩法，只显示和生成所选栏目。</small><div id="lr-page-options"></div></fieldset>
           <section id="lr-campaign" hidden>
