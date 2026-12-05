@@ -1,18 +1,18 @@
 {
-  "display_name": "公平骰",
+  "display_name": "雪初音跑团",
   "loading_order": 90,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "2.6.2",
-  "generate_interceptor": "FairDiceIndependentInterceptor",
+  "version": "0.1.0",
+  "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",
     "enable": "onEnable",
     "disable": "onDisable"
   },
   "auto_update": true,
-  "homePage": "https://github.com/winmiu/trash"
+  "homePage": "https://github.com/winmiu/larre"
 }

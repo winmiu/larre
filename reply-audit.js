@@ -1,6 +1,6 @@
 import { auditText, floorDice } from './scene-check.js';
 
-const key = 'fairDiceAudit';
+const key = 'larreDiceAudit';
 
 export function stringHash(s) {
     let h = 2166136261;

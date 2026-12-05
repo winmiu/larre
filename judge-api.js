@@ -40,13 +40,13 @@ export function customKey(ctx, address, value) {
     let record = keys.get(account);
     try {
         const storage = ctx.accountStorage;
-        let id = storage?.getItem('fairDice.judgeTabId');
+        let id = storage?.getItem('larreDice.judgeTabId');
         if (!id && value && storage) {
             id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-            storage.setItem('fairDice.judgeTabId',id);
+            storage.setItem('larreDice.judgeTabId',id);
         }
         if (id) {
-            const slot = 'fairDice.judgeKey.' + id;
+            const slot = 'larreDice.judgeKey.' + id;
             if (value === undefined) record ??= JSON.parse(sessionStorage.getItem(slot) || 'null');
             else if (value) sessionStorage.setItem(slot,JSON.stringify({address,value}));
             else sessionStorage.removeItem(slot);

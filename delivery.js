@@ -2,12 +2,12 @@ import { locateWorkflow } from './workflow-position.js';
 
 /* Internal markers survive macro expansion and are removed before sending the request. */
 const nonce = Math.random().toString(36).slice(2);
-export const presetSlot = '[fd-preset-' + nonce + ']';
-const start = '[fd-auto-' + nonce + ']';
-const end = '[/fd-auto-' + nonce + ']';
+export const presetSlot = '[lr-preset-' + nonce + ']';
+const start = '[lr-auto-' + nonce + ']';
+const end = '[/lr-auto-' + nonce + ']';
 export const budgetSlot = text => start + text + end;
-export const requestTag = id => '[fd-request-' + nonce + '-' + id + ']';
-const requestTags = new RegExp('\\[fd-request-' + nonce + '-\\d+\\]', 'g');
+export const requestTag = id => '[lr-request-' + nonce + '-' + id + ']';
+const requestTags = new RegExp('\\[lr-request-' + nonce + '-\\d+\\]', 'g');
 
 function stripBudget(value, replacement = '') {
     let from = value.indexOf(start);

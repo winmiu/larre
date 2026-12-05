@@ -1,4 +1,4 @@
-/** Fair Dice rule engine (no DOM, no ST APIs). */
+/** Larre rule engine (no DOM, no ST APIs). */
 export const TIERS = [
     { name: '凡人', min: 0, max: 0 },
     { name: '启武', min: 1, max: 20 },

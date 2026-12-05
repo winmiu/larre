@@ -43,10 +43,10 @@ test('one-line model decisions are checked against the real threshold and weight
 
 test('only the completed current-floor marker is removed, including on continuation', () => {
     const prefix='<!-- unrelated -->先前正文。\n', tail='新的正文。<!-- other -->';
-    const text=prefix+'<!--FD-abc 略|只是寒暄 -->\n'+tail;
+    const text=prefix+'<!--LR-abc 略|只是寒暄 -->\n'+tail;
     assert.deepEqual(readRecord(text, 'abc'), {record:'略|只是寒暄', body:prefix+tail});
     assert.equal(readRecord(text, 'another'),null);
-    assert.equal(readRecord('<!--FD-abc 未完成\n正文<!-- other -->','abc'),null);
+    assert.equal(readRecord('<!--LR-abc 未完成\n正文<!-- other -->','abc'),null);
 });
 
 test('multiple checks consume only the ordered prefix in both modes; weighted choices and idle turns cost zero', () => {
@@ -174,13 +174,13 @@ test('annotated values, equivalent outcomes, and skipped optional branches prese
 test('only an explicit matching current-reply receipt recovers an omitted record or missing goal', () => {
     const turn={dice:[19,55],token:'abc'};
     const math='行|一般50|中性0|阈值50，取第一骰d100=19≤50，成功';
-    const line='- 公平骰检定：赶到站台（'+math+'）。事/人按剧情自然推进略过。';
+    const line='- 雪初音跑团检定：赶到站台（'+math+'）。事/人按剧情自然推进略过。';
     const msg={mes:'故事。',extra:{reasoning:line}};
     assert.match(inspectVerdict(turn,math).problem,/19 ≤ 50，成功.*缺少「目标或依据」/);
     assert.match(inspectReply(turn,msg,null,'normal').verdict[0],/赶到站台.*19 ≤ 50，成功/);
     assert.match(inspectReply(turn,msg,{body:'故事。',record:math},'normal').notes[0],/补全/);
     assert.equal(inspectReply(turn,msg,null,'continue').verdict,null);
-    assert.equal(inspectReply(turn,{...msg,mes:'故事。<!--FD-abc 未完成'},null,'normal').verdict,null);
+    assert.equal(inspectReply(turn,{...msg,mes:'故事。<!--LR-abc 未完成'},null,'normal').verdict,null);
     for (const s of [line.replace('=19','=20'),line.replace('事/人按剧情自然推进略过。',''),line+'\n'+line.replace('赶到站台','买票'),line+'\n战|一般|相当|中性|1|成|抢球']) {
         assert.equal(inspectReply(turn,{...msg,extra:{reasoning:s}},null,'normal').verdict,null);
     }

@@ -1,4 +1,4 @@
-const visibilityKey = 'fairDice.mikuLauncher.visible';
+const visibilityKey = 'larreDice.mikuLauncher.visible';
 
 export function launcherVisible(settings) {
     try {
@@ -29,8 +29,8 @@ function bindDrag(button, open) {
         const dx = event.clientX - start.x, dy = event.clientY - start.y;
         if (!moved && Math.hypot(dx, dy) < (event.pointerType === 'touch' ? 12 : 6)) return;
         moved = true;
-        button.style.left = 'clamp(4px, ' + ((start.left + dx) / innerWidth * 100) + 'vw, calc(100% - var(--fd-size) - 4px))';
-        button.style.top = 'clamp(4px, ' + ((start.top + dy) / innerHeight * 100) + 'vh, calc(100% - var(--fd-size) - 4px))';
+        button.style.left = 'clamp(4px, ' + ((start.left + dx) / innerWidth * 100) + 'vw, calc(100% - var(--lr-size) - 4px))';
+        button.style.top = 'clamp(4px, ' + ((start.top + dy) / innerHeight * 100) + 'vh, calc(100% - var(--lr-size) - 4px))';
         button.style.right = button.style.bottom = 'auto';
     });
     button.addEventListener('lostpointercapture', () => { start = null; });
@@ -45,26 +45,29 @@ function bindDrag(button, open) {
 // Both entrances use the same settings DOM, including unsaved input and log state.
 export function createFloatingEntry(panel, refresh) {
     const button = document.createElement('button');
-    button.id = 'fd-miku-launcher';
+    button.id = 'lr-miku-launcher';
     button.type = 'button';
-    button.title = '打开公平骰（可拖动）';
-    button.setAttribute('aria-label', '打开公平骰功能面板');
+    button.title = '打开雪初音跑团（可拖动）';
+    button.setAttribute('aria-label', '打开雪初音跑团功能面板');
     button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-controls', 'fd-settings-dialog');
+    button.setAttribute('aria-controls', 'lr-settings-dialog');
     button.hidden = true;
     const icon = document.createElement('img');
-    icon.src = new URL('./miku-dice.png', import.meta.url).href;
+    icon.src = new URL('./snow-miku.png', import.meta.url).href;
     icon.alt = '';
     icon.draggable = false;
-    icon.addEventListener('error', () => { button.textContent = '🎲'; button.classList.add('fd-icon-fallback'); });
+    icon.addEventListener('error', () => { button.textContent = '🎲'; button.classList.add('lr-icon-fallback'); });
     button.append(icon);
 
     const dialog = document.createElement('dialog');
-    dialog.id = 'fd-settings-dialog';
-    dialog.setAttribute('aria-labelledby', 'fd-dialog-title');
-    dialog.innerHTML = '<header><strong id="fd-dialog-title">公平骰</strong><button type="button" aria-label="关闭公平骰面板">×</button></header>';
+    dialog.id = 'lr-settings-dialog';
+    dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
+    dialog.innerHTML = '<header><strong id="lr-dialog-title">雪初音跑团</strong><button type="button" aria-label="关闭雪初音跑团面板">×</button></header>';
+    const portrait=icon.cloneNode();
+    portrait.className='lr-portrait';
+    dialog.querySelector('header').prepend(portrait);
     const closeButton = dialog.querySelector('button');
-    const shell = panel.querySelector('.fd-shell');
+    const shell = panel.querySelector('.lr-shell');
     let wasExpanded = false;
     function dock() {
         if (dialog.hasAttribute('open')) return;
@@ -79,7 +82,7 @@ export function createFloatingEntry(panel, refresh) {
         shell.open = true;
         try { dialog.showModal(); }
         catch {
-            dialog.classList.add('fd-window-fallback');
+            dialog.classList.add('lr-window-fallback');
             dialog.setAttribute('role','dialog');
             dialog.setAttribute('open','');
         }
@@ -88,18 +91,18 @@ export function createFloatingEntry(panel, refresh) {
     }
     function close() {
         if (!dialog.hasAttribute('open')) return;
-        if (dialog.classList.contains('fd-window-fallback')) dialog.removeAttribute('open');
+        if (dialog.classList.contains('lr-window-fallback')) dialog.removeAttribute('open');
         else dialog.close();
     }
     closeButton.addEventListener('click', close);
     dialog.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && dialog.classList.contains('fd-window-fallback')) close();
+        if (event.key === 'Escape' && dialog.classList.contains('lr-window-fallback')) close();
     });
     // Native close events can wait for a painting opportunity in a background tab.
     // Observe the actual modal state so the inline panel returns even before paint.
     new MutationObserver(() => {
         if (!dialog.hasAttribute('open')) {
-            dialog.classList.remove('fd-window-fallback');
+            dialog.classList.remove('lr-window-fallback');
             shell.open = wasExpanded;
             dock();
         }

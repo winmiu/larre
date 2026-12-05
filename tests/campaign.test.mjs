@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {newState,settle,describeTurn,currentState,attachReceipt} from '../rpg-engine.js';
+import {enabledRules,levelInfo,skillRank} from '../rpg-rules.js';
+import {sceneFacts} from '../rpg-host.js';
+import {stringHash} from '../reply-audit.js';
+import {storyPool} from '../story-turn.js';
+
+const who='玩家', goal='辨认歌单上的签名', basis='对照已经见过的笔迹';
+const check=(x={})=>({module:'growth',who,goal,basis,dc:12,...x});
+const change=(x={})=>({who,field:'物品',name:'邀请函',op:'add',value:1,reason:'收到邀请',...x});
+const run=(checks,effects,options={},extra={})=>settle({checks,effects,...extra},{state:newState(),random:()=>.53,...options});
+
+test('d20 advantage, opposed checks, skipping and protected card-owned fields',()=>{
+ const seq=[0,.8,.15,.90];const r=run([check({mode:'adv'}),check({when:-1}),check({kind:'opposed',opponentMod:2,when:1})],
+ [change({when:1}),change({when:-1,value:9}),change({field:'关系',name:'关系',value:10})],{random:()=>seq.shift(),readOnly:['关系']});
+ assert.deepEqual(r.rolls[0].dice,[1,17]);assert.equal(r.rolls[0].success,true);
+ assert.ok(r.rolls[1].skipped);assert.equal(r.rolls[2].success,false);assert.equal(r.changes.length,1);assert.equal(r.changes[0].value,1);assert.equal(seq.length,0);
+ assert.throws(()=>run([check({when:2})],[]));assert.throws(()=>run([],[change({value:-2})]),/库存/);
+});
+test('saves, tables, progress thresholds and module boundaries',()=>{
+ const r=run([check({kind:'save'}),check({kind:'event',module:'encounter',mod:2}),check({kind:'table',sides:6,options:['访客','来信']})],
+ [change({field:'技能经验',name:'观察',value:15})]);assert.equal(r.rolls[1].detail,'实体遭遇');assert.equal(r.rolls[2].detail,'来信');assert.match(describeTurn(r),/熟练加值 \+2/);
+ assert.equal(skillRank(60),4);assert.equal(levelInfo(250).level,2);
+ assert.ok(!enabledRules({}).some(r=>r.id==='life'));assert.throws(()=>run([],[change({field:'妊娠'})]),/未启用/);
+ assert.throws(()=>run([check({module:'home'})],[],{flags:{home:false}}),/未启用/);
+});
+test('equipment rolls, card-weighted events and fractional risk stay in game state',()=>{
+ const pools={events:storyPool([{id:'a',name:'来信',weight:1,enabled:true},{id:'b',name:'相邀',weight:1,enabled:true}],'E',()=>.5)};
+ const r=run([check({kind:'reliability',module:'contest',item:'计时器',dc:54})],[change({field:'风险',name:'剧院',value:.3})],{pools},{events:{basis:'演出散场',adjust:'!E2'}});
+ assert.equal(r.rolls[0].faces,100);assert.equal(r.rolls[0].success,true);assert.match(r.notes[0],/来信/);assert.equal(r.changes[0].value,.3);
+});
+test('branch-local clock and resources persist once; reroll, edit, delete, and swipe follow visible history',()=>{
+ const player={is_user:true,mes:'去赴约'};
+ const result=run([],[change()],{}, {seconds:8,timers:[{module:'home',who,name:'订单',after:10,reason:'取件'}]});
+ const receipt={...result,id:'abc',base:'start',text:stringHash(player.mes)};
+ const reply={mes:'约定成立。',swipe_id:0,swipe_info:[{extra:{}}]};attachReceipt(reply,receipt);attachReceipt(reply,receipt);
+ const chat=[player,reply];const s=currentState(chat);assert.equal(s.seconds,8);assert.equal(s.head,'abc');
+ const later=run([],[],{state:s},{seconds:2});assert.match(describeTurn(later),/已到期/);
+ assert.equal(currentState([]).seconds,0);assert.equal(currentState([player]).seconds,0);
+ assert.equal(currentState([player,{...reply,mes:'另一个候选'}]).seconds,0);assert.equal(currentState([{...player,mes:'改口'},reply]).seconds,0);
+});
+test('current native lore is scanned, disabled embedded rules do not enter fallback, MVU fields stay read-only',async()=>{
+ const ctx={chat:[{mes:'去剧院',is_user:true,variables:[{stat_data:{角色:{甲:{好感度:8}}}}]}],getWorldInfoPrompt:async (ch,n,dry,opt)=>{assert.deepEqual(ch,['去剧院']);assert.equal(n,9000);assert.equal(dry,true);assert.equal(opt.trigger,'normal');return {worldInfoDepth:[{entries:['剧院在东岸。']}]};}};
+ const f=await sceneFacts(ctx,'normal',9000);assert.match(f.lore,/东岸/);assert.ok(f.owned.includes('关系'));
+ assert.equal(f.meters['角色/甲/好感度'],8);
+ delete ctx.getWorldInfoPrompt;ctx.characterId=0;ctx.characters=[{data:{character_book:{entries:[{enabled:false,constant:true,content:'秘密'},{enabled:true,selective:true,secondary_keys:[],extensions:{characterFilter:{names:[],tags:[]}},keys:['剧院'],content:'门房认识玩家'}]}}}];
+ assert.equal((await sceneFacts(ctx,'normal',8000)).lore,'门房认识玩家');
+});
+test('real generation interceptor prepares one judge request, preserves floor on retries, commits after narration, isolates chats',async()=>{
+ const key='char:card.png:one';const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',events:[],reactions:[]}},judgeRoute:'main'};
+ let requests=0, persisted=0,fail=true;
+ const events=new EventEmitter();
+ const ctx={chatId:'one',characterId:0,characters:[{avatar:'card.png',data:{description:'乐谱修复师'}}],chat:[{is_user:true,mes:'检查邀请函'}],
+ extensionSettings:{larre_winmiu_v1:config},extensionPrompts:{},eventTypes:{MESSAGE_RECEIVED:'received',GENERATION_ENDED:'ended',CHAT_CHANGED:'changed'},eventSource:events,
+ generateRaw:async req=>{requests++;assert.match(JSON.stringify(req.prompt),/乐谱修复师/);if(fail)return 'oops';return JSON.stringify({checks:[check({dc:1})],effects:[change()],seconds:5});},
+ async saveChat(){persisted++;},saveSettingsDebounced(){},setExtensionPrompt(id,value){this.extensionPrompts[id]={value};}};
+ globalThis.SillyTavern={getContext:()=>ctx};
+ globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+ const mod=await import('../index.js?campaign-test');mod.onActivate();
+ let stopped=0;const hook=globalThis.LarreDiceIndependentInterceptor;const generate=type=>hook([],8000,()=>stopped++,type);
+ await generate('normal');assert.equal(stopped,1);assert.deepEqual(ctx.extensionPrompts,{});
+ fail=false;await generate('normal');assert.equal(stopped,1);assert.match(Object.values(ctx.extensionPrompts)[0].value,/本楼已结算/);assert.equal(currentState(ctx.chat).seconds,0);
+ ctx.chat.push({mes:'门房收下了邀请函。'});events.emit('received',1,'normal');events.emit('ended');assert.equal(currentState(ctx.chat).seconds,5);
+ await generate('regenerate');assert.equal(requests,2);ctx.chat[1]={mes:'门房点了点头。'};events.emit('received',1,'regenerate');assert.equal(currentState(ctx.chat).seconds,5);
+ ctx.chatId='two';ctx.chat=[];events.emit('changed');await generate('normal');assert.deepEqual(ctx.extensionPrompts,{});assert.equal(currentState(ctx.chat).seconds,0);assert.ok(persisted>=2);
+});

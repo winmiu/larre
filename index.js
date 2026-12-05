@@ -8,10 +8,13 @@ import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry, launcherVisible, saveLauncherVisible } from './floating-entry.js';
+import { prepareCampaign, narration } from './rpg-host.js';
+import { describeTurn, attachReceipt } from './rpg-engine.js';
+import { setupCampaignPanel } from './rpg-panel.js';
 
-const MODULE_KEY = 'fair_dice_winmiu_v1';
-const PROMPT_KEY = 'fair_dice_winmiu_injection_v1';
-const FLOOR_FIELD = 'fairDiceFloorV2';
+const MODULE_KEY = 'larre_winmiu_v1';
+const PROMPT_KEY = 'larre_winmiu_injection_v1';
+const FLOOR_FIELD = 'larreDiceFloorV2';
 const EVENT_DEPTH = 0;
 const IN_CHAT = 1; // SillyTavern release extension_prompt_types.IN_CHAT
 const SYSTEM_ROLE = 0;
@@ -74,6 +77,7 @@ const BUILT_INS = Object.freeze({
 
 let root = null;
 let entry = null;
+let renderCampaign = null;
 let extensionActive = true;
 let activationRegistered = false;
 let normalizedReference = null;
@@ -87,6 +91,7 @@ let judgeJob = null;
 const standardNotes = new Set(Object.values(BUILT_INS).flatMap(p => [...p.events, ...p.reactions].map(row => row[2])));
 const generationNames = { normal:'正常生成', regenerate:'重新生成', swipe:'切换候选回复', continue:'继续生成' };
 function modeLabel(cfg) {
+    if (chatKey() && cfg.chatProfiles?.[chatKey()]?.rpgMode === 'plus') return 'Plus 跑团 · 前置裁判';
     if (!cfg.judgeEnabled) return '正文同次判定';
     const name = {main:'跟随主 API', custom:'独立 API', profile:'酒馆连接'}[cfg.judgeRoute] || '未识别的连接';
     return '独立裁判 · ' + name;
@@ -153,8 +158,8 @@ function initSettings() {
     if (cfg.inputVersion !== 1) {
         // Discard this account's discontinued, tab-local credential without reading it.
         try {
-            const id = ctx.accountStorage?.getItem('fairDice.keyNamespace');
-            if (id) globalThis.sessionStorage?.removeItem('fairDice.referee.' + id);
+            const id = ctx.accountStorage?.getItem('larreDice.keyNamespace');
+            if (id) globalThis.sessionStorage?.removeItem('larreDice.referee.' + id);
         } catch { /* Tab storage may be unavailable. */ }
         cfg.inputVersion = 1;
         persist();
@@ -176,7 +181,7 @@ function profileFor(cfg, key = chatKey()) {
     }
     return cfg.chatProfiles[key];
 }
-function persist() { try { context()?.saveSettingsDebounced?.(); } catch (e) { console.warn('[Fair Dice] save', e); } }
+function persist() { try { context()?.saveSettingsDebounced?.(); } catch (e) { console.warn('[Larre] save', e); } }
 function chatKey() {
     const c = context();
     if (!c?.chatId) return '';
@@ -299,7 +304,7 @@ function floorBusy() {
 }
 
 function updateRerollButton() {
-    const button = root?.querySelector('#fd-reroll');
+    const button = root?.querySelector('#lr-reroll');
     if (button) button.disabled = !isEnabledHere() || floorBusy();
 }
 
@@ -312,7 +317,8 @@ async function rerollFloor() {
     try {
         const {turn, label} = floorTurn(ctx, cfg, key, true);
         if (ctx.saveChat) await ctx.saveChat();
-        log(label + ' · 第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。下次生成按序取用。');
+        if(profileFor(cfg,key).rpgMode==='plus') log(label+' · 已解除本楼结算，下次生成重新裁定和掷骰。');
+        else log(label + ' · 第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。下次生成按序取用。');
     } catch {
         log('未能保存本楼重掷，请检查当前聊天。', 'error');
     }
@@ -358,6 +364,15 @@ function receiveVerdict(id, type) {
     const {owner} = currentFloor(ctx, initSettings(), pending.key);
     if (owner[FLOOR_FIELD] !== pending.turn) return;
     clearInjection();
+    if (pending.campaign) {
+        finishPending();
+        if (attachReceipt(msg,pending.campaign)) {
+            Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
+            pending.log('本楼结算已记入当前剧情分支。');
+            renderCampaign?.();
+        }
+        return;
+    }
     if (pending.fixed) {
         finishPending();
         saveAudit(msg,pending.turn,pending.turn.verdict);
@@ -366,7 +381,7 @@ function receiveVerdict(id, type) {
     }
     const token = pending.turn.token;
     const item = readRecord(msg.mes, token);
-    if (!item && !msg.mes.includes('<!--FD-'+token) && /<!--FD-[a-f0-9]{16}\s/.test(msg.mes)) {
+    if (!item && !msg.mes.includes('<!--LR-'+token) && /<!--LR-[a-f0-9]{16}\s/.test(msg.mes)) {
         pending.log('收到其他楼层或骰组的记录，已忽略，继续等待本楼裁定。','notice');
         return;
     }
@@ -415,7 +430,7 @@ function logDiceUsage(turn, log) {
 }
 
 // SillyTavern reads this one named prompt while assembling its own generation request.
-globalThis.FairDiceIndependentInterceptor = async function (requestChat, _contextSize, abort, type = 'normal') {
+globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _contextSize, abort, type = 'normal') {
     if (!Object.hasOwn(generationNames, type)) {
         backgroundRuns++;
         if (delivery) delivery.interleaved = true;
@@ -428,17 +443,42 @@ globalThis.FairDiceIndependentInterceptor = async function (requestChat, _contex
     const ctx = context(), cfg = initSettings(), key = chatKey();
     const startingBackgroundRuns = backgroundRuns;
     const mode = modeLabel(cfg);
+    const profile = profileFor(cfg,key);
+    const plus = profile.rpgMode === 'plus';
     const log = beginRun(cfg, key, generationNames[type] + ' · ' + mode, () => { persist(); renderRunLog(); });
     try {
         if (typeof ctx.setExtensionPrompt !== 'function') {
             log('未注入：当前酒馆没有提供提示词接口。', 'error');
-            if (cfg.judgeEnabled) abort(true);
+            if (cfg.judgeEnabled || plus) abort(true);
             return;
         }
         const {turn, label, source} = floorTurn(ctx, cfg, key);
         let judged = false;
         let judgeCancelled = false;
-        if (cfg.judgeEnabled && !turn.verdict) {
+        let campaign = null;
+        if (plus) {
+            const controller = new AbortController();
+            judgeJob=controller;
+            const timeout=setTimeout(()=>controller.abort('timeout'),60000);
+            try {
+                campaign=await prepareCampaign(ctx,cfg,turn,profile,type,_contextSize,controller.signal,rand01,log);
+                if (controller.signal.aborted || key!==chatKey() || !isEnabledHere() ||
+                    currentFloor(ctx,cfg,key).owner[FLOOR_FIELD]!==turn || profile.rpgMode!=='plus') {abort(true);return;}
+                if(turn.campaign!==campaign){
+                    turn.campaign=campaign;
+                    if(ctx.saveChat) await ctx.saveChat(); else ctx.saveMetadataDebounced?.();
+                }
+                if(controller.signal.aborted || key!==chatKey() || !isEnabledHere()){abort(true);return;}
+                log(describeTurn(campaign));
+            } catch(error) {
+                if(!controller.signal.aborted || controller.signal.reason==='timeout'){
+                    const detail=controller.signal.aborted?'等待超过60秒':error instanceof SyntaxError?'裁判未返回完整 JSON':cleanText(error.message,160);
+                    log('跑团裁定未完成：'+detail+'。再次生成可重试。','error');
+                    globalThis.toastr?.warning?.(detail,'雪初音跑团');
+                }
+                abort(true);return;
+            } finally {clearTimeout(timeout);if(judgeJob===controller)judgeJob=null;}
+        } else if (cfg.judgeEnabled && !turn.verdict) {
             const controller = new AbortController();
             judgeJob = controller;
             updateRerollButton();
@@ -463,7 +503,7 @@ globalThis.FairDiceIndependentInterceptor = async function (requestChat, _contex
                     if (controller.signal.reason === 'timeout') detail = '等待超过 60 秒';
                     log(mode + '失败：' + detail + '。本次正文已停止，本楼骰点保留，可重新生成。', 'error');
                     abort(true);
-                    globalThis.toastr?.warning?.(detail + '。详情见公平骰运行日志。', '独立裁判失败，本次正文已停止');
+                    globalThis.toastr?.warning?.(detail + '。详情见雪初音跑团运行日志。', '独立裁判失败，本次正文已停止');
                     return;
                 }
             } finally {
@@ -472,9 +512,9 @@ globalThis.FairDiceIndependentInterceptor = async function (requestChat, _contex
                 updateRerollButton();
             }
         }
-        const prompt = storyPrompt(turn, standardNotes);
+        const prompt = campaign ? narration(campaign) : storyPrompt(turn, standardNotes);
         finishPending();
-        pendingVerdict = {turn, key, type, log, fixed:Boolean(turn.verdict)};
+        pendingVerdict = {turn, key, type, log, campaign, fixed:Boolean(campaign || turn.verdict)};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
@@ -492,15 +532,16 @@ globalThis.FairDiceIndependentInterceptor = async function (requestChat, _contex
         ctx.setExtensionPrompt(PROMPT_KEY, slot, IN_CHAT, EVENT_DEPTH, false, SYSTEM_ROLE,
             () => injectedChat === key && chatKey() === key && isEnabledHere());
         updateRerollButton();
+        if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
         const reused = turn.verdict && !judged ? '沿用本楼已确认裁定。' : '';
-        const requests = judgeCancelled ? '之前启动的裁判已取消。' : reused + '公平骰模型请求 ' + (judged ? 1 : 0) + ' 次。';
+        const requests = judgeCancelled ? '之前启动的裁判已取消。' : reused + '雪初音跑团模型请求 ' + (judged ? 1 : 0) + ' 次。';
         log((turn.verdict ? '已准备本楼已确认裁定。' : '已准备同次裁定。') + prompt.length + ' 字符，' + requests, 'info', prompt);
         if (turn.verdict) logDiceUsage(turn, log);
     } catch {
         finishPending();
         clearInjection();
-        if (cfg.judgeEnabled) abort(true);
+        if (cfg.judgeEnabled || plus) abort(true);
         log('准备或写入正文输入失败，请检查酒馆版本。', 'error');
     }
 };
@@ -533,14 +574,14 @@ function afterData(data, dryRun) {
         d.preset = result.preset;
         d.workflow = result.workflow;
         if (result.value.includes(d.prompt)) logPlacement(d);
-        else d.log('已组装文本请求，未找到完整的公平骰提示。', 'notice');
+        else d.log('已组装文本请求，未找到完整的雪初音跑团提示。', 'notice');
     }
 }
 
 function logPlacement(d) {
     d.endedEarly = false;
     updateRerollButton();
-    d.log(d.preset ? '已放入预设指定位置（{{fairdice}}）。' : d.workflow ?
+    d.log(d.preset ? '已放入预设指定位置（{{larre}}）。' : d.workflow ?
         '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : '已自动注入。本楼使用独立的写作前判定步骤。');
 }
 
@@ -559,14 +600,14 @@ function checkOutgoing(data) {
     if (!result.existing) { d.preset = result.preset; d.workflow = result.workflow; }
     d.sent = true;
     logPlacement(d);
-    d.log('已在酒馆发往接口的正文请求中核对到公平骰。');
+    d.log('已在酒馆发往接口的正文请求中核对到雪初音跑团。');
 }
 
 function customize(cfg) {
     const profile = profileFor(cfg);
     profile.customProfile = { events: clone(profile.events), reactions: clone(profile.reactions) };
     profile.activePreset = 'custom';
-    const sel = root?.querySelector('#fd-preset');
+    const sel = root?.querySelector('#lr-preset');
     if (sel) sel.value = 'custom';
     persist();
 }
@@ -599,43 +640,43 @@ function el(tag, className, textValue) {
     return node;
 }
 function makeButton(label, title, handler, className = '') {
-    const button = el('button', `fd-btn ${className}`, label);
+    const button = el('button', `lr-btn ${className}`, label);
     button.type = 'button';
     if (title) button.title = title;
     button.addEventListener('click', handler);
     return button;
 }
 function rowDom(kind, row, cfg) {
-    const node = el('div', 'fd-row');
-    const checkbox = el('input', 'fd-check');
+    const node = el('div', 'lr-row');
+    const checkbox = el('input', 'lr-check');
     checkbox.type = 'checkbox'; checkbox.checked = row.enabled;
     checkbox.title = '是否参加抽签';
     checkbox.setAttribute('aria-label', '启用此项');
     checkbox.addEventListener('change', () => { row.enabled = checkbox.checked; customize(cfg); updatePercentages(); });
-    const textBox = el('div', 'fd-rowtext');
-    const name = el('input', 'fd-itemname');
+    const textBox = el('div', 'lr-rowtext');
+    const name = el('input', 'lr-itemname');
     name.type = 'text'; name.maxLength = 48; name.value = row.name;
     name.setAttribute('aria-label', '名称');
     name.addEventListener('change', () => { row.name = cleanText(name.value, 48); customize(cfg); updatePercentages(); });
-    const note = el('input', 'fd-itemnote');
+    const note = el('input', 'lr-itemnote');
     note.type = 'text'; note.maxLength = 160; note.value = row.note;
     note.placeholder = '给AI的简短事件说明';
     note.setAttribute('aria-label', '情境说明');
     note.addEventListener('change', () => { row.note = cleanText(note.value, 160); customize(cfg); });
     textBox.append(name, note);
-    const controls = el('div', 'fd-rowcontrols');
-    const weight = el('input', 'fd-weight');
+    const controls = el('div', 'lr-rowcontrols');
+    const weight = el('input', 'lr-weight');
     weight.type = 'number'; weight.min = '0'; weight.max = '200'; weight.step = '1'; weight.value = row.weight;
     weight.setAttribute('aria-label', '权重值');
     weight.addEventListener('change', () => { row.weight = digits(weight.value, 0); weight.value = row.weight; customize(cfg); updatePercentages(); });
-    const pct = el('span', 'fd-percent', '0%');
+    const pct = el('span', 'lr-percent', '0%');
     pct.dataset.rowId = row.id;
     const remove = makeButton('×', '删除这一条', () => {
         const profile = profileFor(cfg);
         profile[kind] = profile[kind].filter(r => r !== row);
         customize(cfg);
         renderRows();
-    }, 'fd-remove');
+    }, 'lr-remove');
     controls.append(weight, pct, remove);
     node.append(checkbox, textBox, controls);
     return node;
@@ -645,11 +686,11 @@ function renderRows() {
     if (!root || !cfg) return;
     const profile = profileFor(cfg);
     for (const kind of ['events', 'reactions']) {
-        const target = root.querySelector(`#fd-${kind}-rows`);
+        const target = root.querySelector(`#lr-${kind}-rows`);
         if (!target) continue;
         target.replaceChildren(...profile[kind].map(row => rowDom(kind, row, cfg)));
     }
-    const sel = root.querySelector('#fd-preset');
+    const sel = root.querySelector('#lr-preset');
     if (sel) sel.value = profile.activePreset;
     updatePercentages();
 }
@@ -661,26 +702,26 @@ function updatePercentages() {
     for (const kind of ['events', 'reactions']) {
         const rows = profile[kind];
         const total = activeRows(rows).reduce((a, r) => a + r.weight, 0);
-        const parent = root.querySelector(`#fd-${kind}-rows`);
+        const parent = root.querySelector(`#lr-${kind}-rows`);
         if (!parent) continue;
         // DOM row ordering is the same as the configuration ordering.
         Array.from(parent.children).forEach((node, i) => {
             const item = rows[i];
-            const p = node.querySelector('.fd-percent');
+            const p = node.querySelector('.lr-percent');
             if (!p || !item) return;
             p.textContent = item.enabled && cleanText(item.name) && total > 0 ? `${Math.round(item.weight / total * 1000) / 10}%` : '0%';
             p.title = '基础概率';
-            node.classList.toggle('fd-muted', !item.enabled || item.weight === 0);
+            node.classList.toggle('lr-muted', !item.enabled || item.weight === 0);
         });
     }
 }
 
 function renderRunLog() {
-    const drawer = root?.querySelector('#fd-log');
+    const drawer = root?.querySelector('#lr-log');
     if (!drawer?.open) return;
     const key = chatKey(), cfg = initSettings();
-    const status = drawer.querySelector('.fd-log-status');
-    const list = drawer.querySelector('.fd-log-list');
+    const status = drawer.querySelector('.lr-log-status');
+    const list = drawer.querySelector('.lr-log-list');
     list.replaceChildren();
     if (!key || !cfg) { status.textContent = '扩展已加载。打开角色聊天后可查看该聊天的记录。'; return; }
     const history = cfg.runLogs?.[key];
@@ -692,17 +733,17 @@ function renderRunLog() {
     }
     for (const run of history) {
         if (!Array.isArray(run?.steps)) continue;
-        const row = el('section', 'fd-log-run');
+        const row = el('section', 'lr-log-run');
         const stamp = new Date(run.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
         row.append(el('strong', '', stamp + ' · ' + run.title));
         for (const step of run.steps) {
             const prefix = step.level === 'error' ? '错误 · ' : step.level === 'notice' ? '提示 · ' : '';
             const seconds = Math.max(0, (step.at - run.at) / 1000).toFixed(1);
-            row.append(el('div', step.level === 'error' ? 'fd-log-error' : '', '+' + seconds + 's　' + prefix + step.text));
+            row.append(el('div', step.level === 'error' ? 'lr-log-error' : '', '+' + seconds + 's　' + prefix + step.text));
         }
         const input = cfg.runInputs?.[key]?.[run.inputId];
         if (typeof input === 'string') {
-            const details = el('details', 'fd-log-input');
+            const details = el('details', 'lr-log-input');
             details.append(el('summary', '', '查看本楼准备的提示'), el('pre', '', input));
             row.append(details);
         }
@@ -714,35 +755,39 @@ function renderRunLog() {
 function updateScope() {
     if (!root) return;
     const visible = launcherVisible(initSettings());
-    root.querySelector('#fd-show-launcher').checked = visible;
-    const count = root.querySelector('#fd-dice-limit');
+    root.querySelector('#lr-show-launcher').checked = visible;
+    const count = root.querySelector('#lr-dice-limit');
     if (document.activeElement !== count) count.value = initSettings().diceLimit;
     if (entry) entry.button.hidden = !extensionActive || !visible;
     const key = chatKey();
-    const toggle = root.querySelector('#fd-enabled');
+    const toggle = root.querySelector('#lr-enabled');
     toggle.disabled = !key;
     toggle.checked = isEnabledHere();
     updateRerollButton();
+    renderCampaign?.();
     renderJudgeControls();
-    root.querySelector('#fd-scope').textContent = key ? '随角色卡和当前剧情判定 · ' + modeLabel(initSettings()) : '请先打开一个聊天。';
+    root.querySelector('#lr-scope').textContent = key ? '随角色卡和当前剧情判定 · ' + modeLabel(initSettings()) : '请先打开一个聊天。';
     renderRunLog();
 }
 
 function renderJudgeControls() {
     const cfg = initSettings();
     if (!root || !cfg) return;
-    root.querySelector('#fd-judge-on').checked = cfg.judgeEnabled;
-    root.querySelector('#fd-judge-options').hidden = !cfg.judgeEnabled;
-    const select = root.querySelector('#fd-judge-profile');
+    root.querySelector('#lr-judge-on').checked = cfg.judgeEnabled;
+    const plus=chatKey() && profileFor(cfg).rpgMode==='plus';
+    root.querySelector('#lr-judge-on').disabled=Boolean(plus);
+    root.querySelector('#lr-judge-on').checked=Boolean(plus || cfg.judgeEnabled);
+    root.querySelector('#lr-judge-options').hidden = !(cfg.judgeEnabled || plus);
+    const select = root.querySelector('#lr-judge-profile');
     const saved = cfg.judgeRoute === 'profile' ? 'profile:' + cfg.judgeProfileId : cfg.judgeRoute;
     const options = [new Option('跟随主 API','main'),new Option('独立 API','custom')];
     for (const p of supportedProfiles(context())) options.push(new Option('酒馆连接 · ' + p.name, 'profile:' + p.id));
     if (!options.some(o => o.value === saved)) options.push(new Option('已选连接不可用', saved));
     select.replaceChildren(...options);
     select.value = saved;
-    const custom = cfg.judgeEnabled && cfg.judgeRoute === 'custom';
-    root.querySelector('#fd-judge-fields').hidden = !custom;
-    const address = root.querySelector('#fd-judge-address'), model = root.querySelector('#fd-judge-model'), key = root.querySelector('#fd-judge-key');
+    const custom = (cfg.judgeEnabled || plus) && cfg.judgeRoute === 'custom';
+    root.querySelector('#lr-judge-fields').hidden = !custom;
+    const address = root.querySelector('#lr-judge-address'), model = root.querySelector('#lr-judge-model'), key = root.querySelector('#lr-judge-key');
     if (document.activeElement !== address) address.value = cfg.judgeAddress || '';
     if (document.activeElement !== model) model.value = cfg.judgeModel || '';
     if (document.activeElement !== key) {
@@ -767,64 +812,73 @@ function addRow(kind) {
     profile[kind].push({ id: `item_${Date.now()}_${suffix}`, name: prefix, note: '', weight: 10, enabled: true });
     customize(cfg);
     renderRows();
-    const newInput = root?.querySelector(`#fd-${kind}-rows .fd-row:last-child .fd-itemname`);
+    const newInput = root?.querySelector(`#lr-${kind}-rows .lr-row:last-child .lr-itemname`);
     newInput?.focus(); newInput?.select();
 }
 
 function buildUI() {
-    if (document.getElementById('fair-dice-root')) {
-        root = document.getElementById('fair-dice-root');
+    if (document.getElementById('larre-root')) {
+        root = document.getElementById('larre-root');
         return;
     }
-    root = el('section', 'fd-root'); root.id = 'fair-dice-root';
+    root = el('section', 'lr-root'); root.id = 'larre-root';
     root.innerHTML = `
-      <details class="fd-shell">
-        <summary class="fd-title"><span aria-hidden="true">🎲</span> 公平骰 <span class="fd-fold" aria-hidden="true">⌄</span></summary>
-        <div class="fd-content">
-          <div class="fd-onbar">
-            <div><b id="fd-enable-label">当前聊天启用</b><div id="fd-scope" class="fd-sub"></div></div>
-            <label class="fd-switch"><input id="fd-enabled" type="checkbox" aria-labelledby="fd-enable-label" /><span></span></label>
+      <details class="lr-shell">
+        <summary class="lr-title"><span aria-hidden="true">🎲</span> 雪初音跑团 <span class="lr-fold" aria-hidden="true">⌄</span></summary>
+        <div class="lr-content">
+          <div class="lr-onbar">
+            <div><b id="lr-enable-label">当前聊天启用</b><div id="lr-scope" class="lr-sub"></div></div>
+            <label class="lr-switch"><input id="lr-enabled" type="checkbox" aria-labelledby="lr-enable-label" /><span></span></label>
           </div>
 
-          <label class="fd-launcher-choice"><input id="fd-show-launcher" type="checkbox"> 显示 Miku 悬浮球</label>
-          <label class="fd-limit">每楼备骰上限 <input id="fd-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="fd-limit-help"></label>
-          <p class="fd-help" id="fd-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
-          <details class="fd-drawer" id="fd-log"><summary>运行日志</summary><div class="fd-log-status"></div><button id="fd-reroll" class="fd-btn" type="button">重新摇骰子</button><p class="fd-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="fd-log-list"></div></details>
+          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">Plus 完整跑团 · d20</option></select></div>
+          <section id="lr-campaign" hidden>
+            <p class="lr-help">新楼先请裁判读取本卡与世界书，再由本机掷骰。首次结算共两次模型请求，同楼重写复用结果。</p>
+            <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
+            <details class="lr-drawer"><summary>本局账本</summary><small id="lr-elapsed"></small><pre id="lr-sheet"></pre></details>
+            <details class="lr-drawer"><summary>本楼结算</summary><pre id="lr-last"></pre></details>
+          </section>
+          <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示雪初音悬浮窗</label>
+          <label class="lr-limit">每楼备骰上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
+          <p class="lr-help" id="lr-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
+          <details class="lr-drawer" id="lr-log"><summary>运行日志</summary><div class="lr-log-status"></div><button id="lr-reroll" class="lr-btn" type="button">重新摇骰子</button><p class="lr-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="lr-log-list"></div></details>
 
-          <details class="fd-drawer" id="fd-connection"><summary>独立裁判</summary>
-            <div class="fd-onbar"><label for="fd-judge-on">启用独立裁判</label><label class="fd-switch"><input id="fd-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
-            <p class="fd-help">关闭时随正文判定。开启后新楼额外请求一次裁判，同楼沿用结果。两种模式都会自动寻找预设的写作前判定步骤。</p>
-            <div id="fd-judge-options" hidden><div class="fd-presets"><label for="fd-judge-profile">裁判 API</label><select id="fd-judge-profile"></select></div>
-              <div id="fd-judge-fields" hidden>
-                <label>接口地址<input type="url" id="fd-judge-address" placeholder="https://example.com/v1" spellcheck="false"></label>
-                <label>模型名<input type="text" id="fd-judge-model" spellcheck="false"></label>
-                <label>API 密钥<input type="password" id="fd-judge-key" autocomplete="off" placeholder="仅保存在当前标签页"></label>
-                <small id="fd-key-status" role="status"></small>
+          <details class="lr-drawer" id="lr-connection"><summary>独立裁判</summary>
+            <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
+            <p class="lr-help">关闭时随正文判定。开启后新楼额外请求一次裁判，同楼沿用结果。两种模式都会自动寻找预设的写作前判定步骤。</p>
+            <div id="lr-judge-options" hidden><div class="lr-presets"><label for="lr-judge-profile">裁判 API</label><select id="lr-judge-profile"></select></div>
+              <div id="lr-judge-fields" hidden>
+                <label>接口地址<input type="url" id="lr-judge-address" placeholder="https://example.com/v1" spellcheck="false"></label>
+                <label>模型名<input type="text" id="lr-judge-model" spellcheck="false"></label>
+                <label>API 密钥<input type="password" id="lr-judge-key" autocomplete="off" placeholder="仅保存在当前标签页"></label>
+                <small id="lr-key-status" role="status"></small>
               </div>
             </div>
           </details>
 
-          <details class="fd-drawer"><summary>事件与反应权重</summary>
-            <div class="fd-presets"><label for="fd-preset">本聊天预设</label><select id="fd-preset"><option value="balanced">公平中立</option><option value="slice">生活日常</option><option value="dynamic">变化较多</option><option value="custom">自定义</option></select></div>
-            <p class="fd-help">基础权重的修改在新楼或手动重掷时生效。正文生成时按剧情调整。</p>
-            <details class="fd-list"><summary>事件走向</summary><div id="fd-events-rows" class="fd-rows"></div><button id="fd-add-events" class="fd-btn" type="button">添加事件</button></details>
-            <details class="fd-list"><summary>NPC 反应</summary><div id="fd-reactions-rows" class="fd-rows"></div><button id="fd-add-reactions" class="fd-btn" type="button">添加反应</button></details>
+          <details class="lr-drawer"><summary>事件与反应权重</summary>
+            <div class="lr-presets"><label for="lr-preset">本聊天预设</label><select id="lr-preset"><option value="balanced">公平中立</option><option value="slice">生活日常</option><option value="dynamic">变化较多</option><option value="custom">自定义</option></select></div>
+            <p class="lr-help">基础权重的修改在新楼或手动重掷时生效。正文生成时按剧情调整。</p>
+            <details class="lr-list"><summary>事件走向</summary><div id="lr-events-rows" class="lr-rows"></div><button id="lr-add-events" class="lr-btn" type="button">添加事件</button></details>
+            <details class="lr-list"><summary>NPC 反应</summary><div id="lr-reactions-rows" class="lr-rows"></div><button id="lr-add-reactions" class="lr-btn" type="button">添加反应</button></details>
           </details>
-          <footer class="fd-foot">
+          <footer class="lr-foot">
             <small>借鉴名单 · <a href="https://github.com/khangdh0202/SillyTavern-DiceWeaver" target="_blank" rel="noopener noreferrer">DiceWeaver</a>、<a href="https://github.com/brucestarkallen/SillyTavern-Arbiter-Fight-and-Battle" target="_blank" rel="noopener noreferrer">SillyTavern Arbiter</a></small>
-            <small class="fd-signature"><span>v2.6.2</span> winmiu</small>
+            <small class="lr-signature"><span>v0.1.0</span> winmiu</small>
           </footer>
         </div>
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
-    root.querySelector('#fd-dice-limit').addEventListener('change', e => {
+    renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
+        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},busy:floorBusy});
+    root.querySelector('#lr-dice-limit').addEventListener('change', e => {
         const cfg = initSettings();
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);
         e.target.value = cfg.diceLimit;
         persist();
     });
-    root.querySelector('#fd-show-launcher').addEventListener('change', e => {
+    root.querySelector('#lr-show-launcher').addEventListener('change', e => {
         if (e.target.checked && entry) {
             for (const side of ['left','right','top','bottom']) entry.button.style.removeProperty(side);
         }
@@ -832,48 +886,48 @@ function buildUI() {
         persist();
         updateScope();
     });
-    root.querySelector('#fd-log').addEventListener('toggle', renderRunLog);
-    root.querySelector('#fd-reroll').addEventListener('click', rerollFloor);
-    root.querySelector('#fd-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
-    root.querySelector('#fd-judge-on').addEventListener('change', e => {
+    root.querySelector('#lr-log').addEventListener('toggle', renderRunLog);
+    root.querySelector('#lr-reroll').addEventListener('click', rerollFloor);
+    root.querySelector('#lr-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
+    root.querySelector('#lr-judge-on').addEventListener('change', e => {
         initSettings().judgeEnabled = e.target.checked;
         if (!e.target.checked) judgeJob?.abort('judge-off');
         persist(); updateScope();
     });
-    root.querySelector('#fd-judge-profile').addEventListener('change', e => {
+    root.querySelector('#lr-judge-profile').addEventListener('change', e => {
         judgeJob?.abort();
         const cfg = initSettings(), value = e.target.value;
         cfg.judgeRoute = value.startsWith('profile:') ? 'profile' : value;
         if (cfg.judgeRoute === 'profile') cfg.judgeProfileId = value.slice(8);
         persist(); updateScope();
     });
-    for (const [id, field] of [['#fd-judge-address','judgeAddress'],['#fd-judge-model','judgeModel']]) {
+    for (const [id, field] of [['#lr-judge-address','judgeAddress'],['#lr-judge-model','judgeModel']]) {
         root.querySelector(id).addEventListener('change', e => {
             if (initSettings().judgeRoute === 'custom') judgeJob?.abort();
             initSettings()[field] = e.target.value.trim();
-            if (field === 'judgeAddress') root.querySelector('#fd-judge-key').value = '';
-            root.querySelector('#fd-key-status').textContent = '';
+            if (field === 'judgeAddress') root.querySelector('#lr-judge-key').value = '';
+            root.querySelector('#lr-key-status').textContent = '';
             persist(); renderJudgeControls();
         });
     }
-    root.querySelector('#fd-judge-key').addEventListener('change', e => {
-        const status = root.querySelector('#fd-key-status');
+    root.querySelector('#lr-judge-key').addEventListener('change', e => {
+        const status = root.querySelector('#lr-key-status');
         try {
             if (initSettings().judgeRoute === 'custom') judgeJob?.abort();
             customKey(context(),normalizeAddress(initSettings().judgeAddress),e.target.value.trim());
             status.textContent = e.target.value.trim() ? '当前标签页已保存。' : '已清除。';
         } catch { status.textContent = '请先填写有效的接口地址，再输入密钥。'; e.target.value = ''; }
     });
-    root.querySelector('#fd-enabled').addEventListener('change', e => {
+    root.querySelector('#lr-enabled').addEventListener('change', e => {
         const cfg = initSettings(), key = chatKey();
         if (!cfg || !key) return;
         cfg.enabledChats[key] = e.target.checked;
         if (!e.target.checked) { judgeJob?.abort(); finishPending(); clearInjection(); }
         persist(); updateScope();
     });
-    root.querySelector('#fd-preset').addEventListener('change', e => applyPreset(e.target.value));
-    root.querySelector('#fd-add-events').addEventListener('click', () => addRow('events'));
-    root.querySelector('#fd-add-reactions').addEventListener('click', () => addRow('reactions'));
+    root.querySelector('#lr-preset').addEventListener('change', e => applyPreset(e.target.value));
+    root.querySelector('#lr-add-events').addEventListener('click', () => addRow('events'));
+    root.querySelector('#lr-add-reactions').addEventListener('click', () => addRow('reactions'));
     renderRows(); updateScope();
 }
 
@@ -889,8 +943,8 @@ export function onActivate() {
     activationRegistered = true;
     const types = ctx.eventTypes || ctx.event_types || {};
     const macro = () => types.GENERATE_AFTER_DATA && isEnabledHere() && (delivery || preparingKey === chatKey()) ? presetSlot : '';
-    if (typeof ctx.registerMacro === 'function') ctx.registerMacro('fairdice', macro, '在此处放入本楼公平骰。');
-    else ctx.macros?.register?.('fairdice', {description:'在此处放入本楼公平骰。', handler:macro});
+    if (typeof ctx.registerMacro === 'function') ctx.registerMacro('larre', macro, '在此处放入本楼雪初音跑团。');
+    else ctx.macros?.register?.('larre', {description:'在此处放入本楼雪初音跑团。', handler:macro});
     if (types.GENERATION_STARTED) ctx.eventSource.on(types.GENERATION_STARTED, (type, _options, dryRun) => {
         if (dryRun) return;
         if (Object.hasOwn(generationNames, type)) preparingKey = chatKey();
@@ -902,10 +956,10 @@ export function onActivate() {
     };
     if (ctx.SlashCommandParser?.addCommandObject && ctx.SlashCommand?.fromProps) {
         ctx.SlashCommandParser.addCommandObject(ctx.SlashCommand.fromProps({
-            name:'fairdice', callback:openSettings, helpString:'打开公平骰功能面板，可恢复 Miku 悬浮球。',
+            name:'larre', callback:openSettings, helpString:'打开雪初音跑团功能面板，可恢复 雪初音悬浮窗。',
         }));
     } else if (ctx.registerSlashCommand) {
-        ctx.registerSlashCommand('fairdice', openSettings, [], '打开公平骰设置', true, true);
+        ctx.registerSlashCommand('larre', openSettings, [], '打开雪初音跑团设置', true, true);
     }
     if (types.GENERATE_AFTER_DATA) ctx.eventSource.on(types.GENERATE_AFTER_DATA, afterData);
     if (types.CHAT_COMPLETION_SETTINGS_READY) ctx.eventSource.on(types.CHAT_COMPLETION_SETTINGS_READY, checkOutgoing);

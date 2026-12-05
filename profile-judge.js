@@ -26,6 +26,15 @@ function excerpt(value, limit) {
     return text.slice(0,head) + '…' + text.slice(-(limit-head-1));
 }
 
+export async function requestJudgeText(ctx, cfg, messages, signal, maxTokens) {
+    let result;
+    if (cfg.judgeRoute === 'main') result = await mainJudge(ctx,messages,signal,maxTokens);
+    else if (cfg.judgeRoute === 'custom') result = await customJudge(ctx,cfg,messages,signal,maxTokens);
+    else if (cfg.judgeRoute === 'profile') result = await profileRequest(ctx,cfg.judgeProfileId,messages,signal,maxTokens);
+    else throw Error('所选酒馆连接不可用');
+    return judgeText(typeof result === 'string' ? result : result?.content).trim().replace(/^(?:<think\b[^>]*>[\s\S]*?<\/think>\s*)+/i, '').trim();
+}
+
 export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log) {
     const c = ctx.getCharacterCardFields?.() ?? {};
     const data = ctx.characters?.[ctx.characterId]?.data ?? {};
@@ -39,13 +48,7 @@ export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log) {
     });
     const messages = [{role:'system', content:judgePrompt(turn, omittedNotes)}, {role:'user', content:[...card, ...history].join('\n')}];
     const maxTokens = Math.max(JUDGE_TOKEN_LIMIT, 256 + 64 * floorDice(turn).length);
-    let result;
-    if (cfg.judgeRoute === 'main') result = await mainJudge(ctx,messages,signal,maxTokens);
-    else if (cfg.judgeRoute === 'custom') result = await customJudge(ctx,cfg,messages,signal,maxTokens);
-    else if (cfg.judgeRoute === 'profile') result = await profileRequest(ctx,cfg.judgeProfileId,messages,signal,maxTokens);
-    else throw Error('所选酒馆连接不可用');
-    let record = judgeText(typeof result === 'string' ? result : result?.content).trim();
-    record = record.replace(/^(?:<think\b[^>]*>[\s\S]*?<\/think>\s*)+/i, '').trim();
+    const record = await requestJudgeText(ctx,cfg,messages,signal,maxTokens);
     if (!record || /^<think\b/i.test(record)) throw new JudgeConfigError('接口已返回，但没有最终裁定文本');
     const fence = /^`{3}[^\r\n`]*\r?\n([\s\S]*?)\r?\n`{3}$/.exec(record);
     const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true);

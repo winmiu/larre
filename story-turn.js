@@ -34,7 +34,7 @@ const sceneRules = '只判本楼实际尝试且有悬念的动作及对象，依
 
 export function judgePrompt(turn, omittedNotes) {
     const lines = [
-        '【公平骰·独立裁判】最多' + floorDice(turn).length + '骰。' + sceneRules,
+        '【雪初音跑团·独立裁判】最多' + floorDice(turn).length + '骰。' + sceneRules,
         '只列条件，每项一行：行|难度|临场|*|目标／依据；战|世界|强弱|临场|敌人数|*|目标／依据；略|事实 或 缓|事实。',
         '有前提时在行首写 ?1成: 或 ?1败:（1指所列第1个行/战），条件未满足不耗骰。',
         '难度=很容易/容易/一般/困难/极难/客观不可能；世界=现实/一般/严格阶位；强弱=明显劣势/劣势/相当/优势/明显优势；临场=不利/中性/有利。目标与依据各一短语。',
@@ -47,12 +47,12 @@ export function judgePrompt(turn, omittedNotes) {
 
 export function storyPrompt(turn, omittedNotes) {
     if (turn.verdict?.length) {
-        const verdict = '【公平骰·本楼裁定】动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
+        const verdict = '【雪初音跑团·本楼裁定】动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
         if (!auditText(turn.verdict)) return verdict + ' 依主预设写故事。';
         return verdict + '（点数/阈值）本楼不补判。' + floorOutcomeRule;
     }
     const lines = [
-        '【公平骰】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn)),
+        '【雪初音跑团】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn)),
     ];
     if (turn.events.items.length) lines.push('事：自然转场按时地、未完事务。' + describe(turn.events, omittedNotes, false));
     if (turn.reactions.items.length) lines.push('人：未决NPC选择按动机、关系和代价。' + describe(turn.reactions, omittedNotes, false));
@@ -60,11 +60,11 @@ export function storyPrompt(turn, omittedNotes) {
         lines.push('事/人可略，不占骰。每项取[合适/平常/不合适]名次，选组内最小。事或人|调整|选中编号(全排除填0)|事实；调整用+/-/!编号（加倍/减半/排除），空填0。');
     }
     lines.push('行|难度|临场|成或败|目标／依据；战|世界|强弱|临场|敌人数|成或败|目标／依据；略|事实 或 缓|事实。只写已触发项。');
-    lines.push(floorOutcomeRule + '末附 <!--FD-' + turn.token + ' 裁定行 -->。');
+    lines.push(floorOutcomeRule + '末附 <!--LR-' + turn.token + ' 裁定行 -->。');
     return lines.join('\n');
 }
 
-function poolVerdict(pool, fields, resolveLocally) {
+export function poolVerdict(pool, fields, resolveLocally) {
     const [kind, changes, pick, fact] = fields;
     if (!pool?.items?.length) throw new RecordIssue('本楼没有这一类可用候选。');
     if (fields.length !== 4) throw new RecordIssue('需填写分支、调整、选中编号、依据四栏，收到 ' + fields.length + ' 栏。');
@@ -95,7 +95,7 @@ const aliases = {行动:'行',交锋:'战',战斗:'战',事件:'事',NPC反应:'
 // A labelled, complete receipt: no inference from narrative or surrounding model prose.
 function receiptParts(row) {
     if (row.length > 600) return null;
-    const m = /^(?:[-*]\s*)?(?:\*\*)?公平骰(?:检定|判定)(?:\*\*)?\s*[：:]\s*([^<>|｜\r\n]{1,140}?)[（(]((?:行|战)[|｜][^\r\n]{1,280})[)）][。.]?\s*(.*)$/u.exec(row);
+    const m = /^(?:[-*]\s*)?(?:\*\*)?雪初音跑团(?:检定|判定)(?:\*\*)?\s*[：:]\s*([^<>|｜\r\n]{1,140}?)[（(]((?:行|战)[|｜][^\r\n]{1,280})[)）][。.]?\s*(.*)$/u.exec(row);
     if (!m || (m[3] && !skipExtras.test(m[3]))) return null;
     const fields = m[2].split(/[|｜]/).map(v => v.trim());
     if (fields.length !== (fields[0] === '战' ? 6 : 4)) return null;
@@ -184,7 +184,7 @@ export function confirmVerdict(turn,record,local=false) {
 
 export function readRecord(text, token) {
     if (typeof text !== 'string' || !token) return null;
-    const marker = '<!--FD-' + token;
+    const marker = '<!--LR-' + token;
     const start = text.indexOf(marker);
     if (start < 0 || !/\s/.test(text.charAt(start + marker.length))) return null;
     const end = text.indexOf('-->', start + marker.length);
@@ -202,7 +202,7 @@ function replyReceipt(body, reasoning) {
         if (typeof text !== 'string') continue;
         let seen = false;
         for (const line of text.split('\n')) {
-            if (/^\s*(?:[-*]\s*)?(?:\*\*)?公平骰(?:检定|判定)(?:\*\*)?\s*[：:]/u.test(line)) {
+            if (/^\s*(?:[-*]\s*)?(?:\*\*)?雪初音跑团(?:检定|判定)(?:\*\*)?\s*[：:]/u.test(line)) {
                 if (seen) return {problem:'本次回复列了多条检定说明，无法用单项说明确认整楼。'};
                 if (line.length > 600) return {problem:'检定说明超过 600 字，无法识别为单项记录。'};
                 seen = true;
@@ -226,9 +226,9 @@ function replyReceipt(body, reasoning) {
 export function inspectReply(turn, message, item, type) {
     if (!(item?.body ?? message.mes)?.trim()) return {verdict:null,problem:'回复没有正文，本楼未锁定。',notes:[]};
     const primary = item && inspectVerdict(turn,item.record);
-    const marker = '<!--FD-' + turn.token;
+    const marker = '<!--LR-' + turn.token;
     if (!item && message.mes.includes(marker)) return {verdict:null,problem:'本楼隐藏记录的分隔或结束标记不完整。',notes:[]};
-    if (!item && /<!--FD-/i.test(message.mes)) return {verdict:null,problem:'回复只含其他楼层或其他骰组的隐藏标记。',notes:[]};
+    if (!item && /<!--LR-/i.test(message.mes)) return {verdict:null,problem:'回复只含其他楼层或其他骰组的隐藏标记。',notes:[]};
     if (type === 'continue' && !item) return {verdict:null,notes:[],problem:'续写未附本楼隐藏记录，无法把上段的检定说明认作本次裁定。'};
     const receipt = type !== 'continue' && replyReceipt(item?.body ?? message.mes,message.extra?.reasoning);
     if (receipt?.problem) {
