@@ -1,4 +1,47 @@
-export const releaseLabel = 'larre v0.1.5';
+export const releaseLabel = 'larre v0.1.6';
+
+function bindFloatingBall(ball, activate) {
+    const key = 'larreDice.ball.position';
+    let position, drag, suppressClick = false;
+    try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
+    } catch { /* The default position also works without browser storage. */ }
+    function place(x,y) {
+        x = Math.max(0,Math.min(1,x)); y = Math.max(0,Math.min(1,y));
+        ball.style.left = 'clamp(4px, '+(100*x)+'vw, calc(100% - var(--lr-ball-size) - 4px))';
+        ball.style.top = 'clamp(4px, '+(100*y)+'vh, calc(100% - var(--lr-ball-size) - 4px))';
+        ball.style.right = ball.style.bottom = 'auto';
+        position = {x,y};
+    }
+    if (position) place(position.x,position.y);
+    ball.addEventListener('pointerdown', e=>{
+        if (!e.isPrimary || e.button!==0) return;
+        const box = ball.getBoundingClientRect();
+        drag = {id:e.pointerId,x:e.clientX,y:e.clientY,left:box.left,top:box.top};
+        suppressClick = false;
+        try { ball.setPointerCapture(e.pointerId); } catch { /* Some hosts omit pointer capture. */ }
+    });
+    ball.addEventListener('pointermove', e=>{
+        if (!drag || e.pointerId!==drag.id) return;
+        const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+        if (!suppressClick && Math.hypot(dx,dy)<(e.pointerType==='touch'?10:5)) return;
+        suppressClick=true;
+        place((drag.left+dx)/innerWidth,(drag.top+dy)/innerHeight);
+    });
+    function finish(e) {
+        if (!drag || e.pointerId!==drag.id) return;
+        drag=null;
+        if (suppressClick) {
+            try { localStorage.setItem(key,JSON.stringify(position)); } catch { /* Retain session position. */ }
+        }
+    }
+    for (const type of ['pointerup','pointercancel','lostpointercapture']) ball.addEventListener(type,finish);
+    ball.addEventListener('click',e=>{
+        if (!suppressClick || e.detail===0) activate();
+        suppressClick=false;
+    });
+}
 
 function movableWindow(dialog, handle) {
     const key = 'larreDice.window.position';
@@ -66,7 +109,21 @@ export function createFloatingEntry(panel, refresh) {
     label.textContent = '本局启用';
     const toggle = document.createElement('input');
     toggle.id='lr-enabled'; toggle.type='checkbox'; toggle.setAttribute('aria-label','本局启用 larre骰子');
-    label.append(toggle); menu.append(button,label);
+    const ballLabel = document.createElement('label');
+    ballLabel.textContent = '悬浮球';
+    const ballToggle = document.createElement('input');
+    ballToggle.type='checkbox'; ballToggle.checked=true;
+    ballToggle.setAttribute('aria-label','显示 larre 悬浮球');
+    label.append(toggle); ballLabel.append(ballToggle); menu.append(button,label,ballLabel);
+    const ball = document.createElement('button');
+    ball.id='lr-miku-launcher'; ball.type='button'; ball.title='larre · 点击展开，拖动移位';
+    ball.setAttribute('aria-label','打开或收起 larre 浮窗');
+    ball.setAttribute('aria-haspopup','dialog'); ball.setAttribute('aria-controls','lr-settings-dialog');
+    ball.setAttribute('aria-expanded','false');
+    const icon=document.createElement('img'); icon.alt=''; icon.draggable=false;
+    icon.src=new URL('./snow-miku.png',import.meta.url).href;
+    icon.addEventListener('error',()=>{ball.textContent='🎲';});
+    ball.append(icon);
     const dialog = document.createElement('dialog');
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
@@ -83,6 +140,7 @@ export function createFloatingEntry(panel, refresh) {
         if (dialog.hasAttribute('open')) return;
         mount();
         button.setAttribute('aria-expanded','true');
+        ball.setAttribute('aria-expanded','true');
         shell.open = true;
         try { dialog.show(); }
         catch {
@@ -99,29 +157,38 @@ export function createFloatingEntry(panel, refresh) {
         if (dialog.classList.contains('lr-window-fallback')) dialog.removeAttribute('open');
         else dialog.close();
     }
+    let opener;
+    function toggleFrom(source) {
+        if(dialog.open) close(); else {opener=source;open();}
+    }
     closeButton.addEventListener('click', close);
     dialog.addEventListener('keydown', event => {
-        if (event.key === 'Escape') { event.stopPropagation(); close(); button.focus({preventScroll:true}); }
+        if (event.key === 'Escape') { event.stopPropagation(); close(); }
     });
     new MutationObserver(() => {
         if (!dialog.open) {
             dialog.classList.remove('lr-window-fallback');
             shell.open = false;
             button.setAttribute('aria-expanded','false');
+            ball.setAttribute('aria-expanded','false');
+            if (opener && !opener.hidden && (document.activeElement===document.body || dialog.contains(document.activeElement))) opener.focus({preventScroll:true});
+            opener=null;
         }
     }).observe(dialog, {attributes:true, attributeFilter:['open']});
-    button.addEventListener('click',()=>dialog.open ? close() : open());
+    button.addEventListener('click',()=>toggleFrom(button));
+    bindFloatingBall(ball,()=>toggleFrom(ball));
     function mount() {
         const container = document.fullscreenElement || document.body;
         if (dialog.parentElement !== container) container.append(dialog);
+        if (ball.parentElement !== container) container.append(ball);
         const wand = document.getElementById('extensionsMenu');
         if (wand && menu.parentElement !== wand) wand.append(menu);
     }
     mount();
     document.addEventListener('fullscreenchange',mount);
     new MutationObserver(()=>{
-        if(!menu.isConnected || !dialog.isConnected) mount();
+        if(!menu.isConnected || !dialog.isConnected || !ball.isConnected) mount();
     }).observe(document.body,{childList:true,subtree:true});
     const status = dialog.querySelector('.lr-session-state');
-    return {menu,toggle,open,close,setStatus(text){status.textContent=text;}};
+    return {menu,toggle,ball,ballToggle,open,close,setStatus(text){status.textContent=text;}};
 }

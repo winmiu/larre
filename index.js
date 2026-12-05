@@ -811,7 +811,9 @@ function updateScope() {
     if (!root) return;
     const count = root.querySelector('#lr-dice-limit');
     if (document.activeElement !== count) count.value = initSettings().diceLimit;
-    if (entry) entry.menu.hidden = !extensionActive;
+    entry.menu.hidden = !extensionActive;
+    entry.ballToggle.checked = initSettings().showFloatingBall !== false;
+    entry.ball.hidden = !extensionActive || !entry.ballToggle.checked;
     const key = chatKey();
     const toggle = entry.toggle;
     toggle.disabled = !key;
@@ -935,6 +937,10 @@ function buildUI() {
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
+    entry.ballToggle.addEventListener('change',()=>{
+        initSettings().showFloatingBall = entry.ballToggle.checked;
+        persist(); updateScope();
+    });
     terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null));
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         refreshTerminal:terminal.refresh,
