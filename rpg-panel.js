@@ -112,7 +112,10 @@ export function setupCampaignPanel(root, { ctx, profile, turn, save, changed, bu
         const campaign = floor?.campaign;
         const player = context.chat[playerIndex(context)];
         if (!campaign || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {
-            last.textContent = '本楼尚未结算。';
+            const issue = floor?.campaignIssue, reply = context.chat.at(-1);
+            last.textContent = issue && !reply?.is_user && issue.body === stringHash(String(reply?.mes ?? '')) &&
+                issue.text === stringHash(String(player?.mes ?? '')) && issue.base === stateBefore(context).head
+                ? '本楼未记账 · ' + issue.reason + '。可手动重新生成。' : '本楼尚未结算。';
             return;
         }
         const checks = campaign.rolls.filter(roll => !roll.skipped);

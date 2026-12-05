@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {newState,settle,describeTurn,currentState,attachReceipt} from '../rpg-engine.js';
 import {enabledRules,levelInfo,skillRank} from '../rpg-rules.js';
-import {sceneFacts} from '../rpg-host.js';
+import {prepareInline,sceneFacts,settleInline} from '../rpg-host.js';
 import {stringHash} from '../reply-audit.js';
 import {storyPool} from '../story-turn.js';
 import {collectTables,currentTables,fieldSheet,nativeMeters,pages,sheets} from '../rpg-sheets.js';
@@ -81,7 +81,7 @@ test('current native lore is scanned, disabled embedded rules do not enter fallb
  assert.equal((await sceneFacts(ctx,'normal',8000)).lore,'门房认识玩家');
 });
 test('real generation interceptor prepares one judge request, preserves floor on retries, commits after narration, isolates chats',async()=>{
- const key='char:card.png:one';const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',events:[],reactions:[]}},judgeRoute:'main'};
+ const key='char:card.png:one';const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',rpgJudge:true,events:[],reactions:[]}},judgeRoute:'main'};
  let requests=0, persisted=0,fail=true;
  const events=new EventEmitter();
  const ctx={chatId:'one',characterId:0,characters:[{avatar:'card.png',data:{description:'乐谱修复师'}}],chat:[{is_user:true,mes:'检查邀请函'}],
@@ -97,4 +97,59 @@ test('real generation interceptor prepares one judge request, preserves floor on
  ctx.chat.push({mes:'门房收下了邀请函。'});events.emit('received',1,'normal');events.emit('ended');assert.equal(currentState(ctx.chat).seconds,5);
  await generate('regenerate');assert.equal(requests,2);ctx.chat[1]={mes:'门房点了点头。'};events.emit('received',1,'regenerate');assert.equal(currentState(ctx.chat).seconds,5);
  ctx.chatId='two';ctx.chat=[];events.emit('changed');await generate('normal');assert.deepEqual(ctx.extensionPrompts,{});assert.equal(currentState(ctx.chat).seconds,0);assert.ok(persisted>=2);
+});
+
+test('default RPG uses only the main reply, rejects missing or conflicting records, and locks the valid swipe',async()=>{
+ const key='char:card.png:one';
+ const config={enabledChats:{[key]:true},chatProfiles:{[key]:{rpgMode:'plus',events:[],reactions:[]}},
+  judgeEnabled:true,judgeRoute:'custom',judgeAddress:'https://unused.invalid'};
+ const events=new EventEmitter(), unexpected=[];
+ const forbidden=name=>()=>{unexpected.push(name);throw Error(name);};
+ const ctx={chatId:'one',characterId:0,characters:[{avatar:'card.png'}],chat:[{is_user:true,mes:'检查邀请函'}],
+  extensionSettings:{larre_winmiu_v1:config},extensionPrompts:{},eventTypes:{MESSAGE_RECEIVED:'received',GENERATION_ENDED:'ended',CHAT_CHANGED:'changed'},eventSource:events,
+  generateRaw:forbidden('generateRaw'),generateQuietPrompt:forbidden('generateQuietPrompt'),getWorldInfoPrompt:forbidden('duplicate lore scan'),
+  async saveChat(){},saveSettingsDebounced(){},setExtensionPrompt(id,value){this.extensionPrompts[id]={value};}};
+ globalThis.SillyTavern={getContext:()=>ctx};
+ globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+ const mod=await import('../index.js?inline-campaign');mod.onActivate();
+ const generate=async type=>{await globalThis.LarreDiceIndependentInterceptor([],8000,forbidden('abort'),type);return Object.values(ctx.extensionPrompts)[0].value;};
+ const receive=(mes,type)=>{
+  ctx.chat[1]={mes,swipes:['旧候选',mes],swipe_id:1,swipe_info:[{},{}],extra:{display_text:mes}};
+  events.emit('received',1,type);events.emit('ended');
+ };
+ const oldFetch=globalThis.fetch;globalThis.fetch=forbidden('extra fetch');
+ try{
+  const prompt=await generate('normal');
+  assert.match(prompt,/随主楼结算/);
+  const turn=ctx.chat[0].extra.larreDiceFloorV2;
+  const expected=turn.campaignDice[20][0]>=12;
+  const marker=plan=>'<!--LR-'+turn.token+' '+JSON.stringify(plan)+' -->';
+  const plan={checks:[check()],effects:[change()],seconds:5,expected:[expected]};
+  receive('一楼正文','normal');assert.match(turn.campaignIssue.reason,/缺少/);assert.equal(currentState(ctx.chat).seconds,0);
+  assert.equal(await generate('regenerate'),prompt);
+  receive('保留这句。'+marker({...plan,expected:[!expected]}),'regenerate');
+  assert.match(turn.campaignIssue.reason,/核对不符/);assert.equal(ctx.chat[1].mes,'保留这句。');assert.equal(turn.campaign,undefined);
+  await generate('swipe');
+  receive('检查了笔迹。'+marker(plan),'swipe');
+  assert.equal(currentState(ctx.chat).seconds,5);assert.equal(turn.campaignIssue,undefined);
+  assert.equal(ctx.chat[1].swipes[0],'旧候选');assert.equal(ctx.chat[1].swipes[1],'检查了笔迹。');assert.equal(ctx.chat[1].extra.display_text,'检查了笔迹。');
+  assert.equal(turn.campaign.rolls[0].dice[0],turn.campaignDice[20][0]);
+  assert.match(await generate('continue'),/本楼已结算/);
+  receive('检查了笔迹。他收好信。','continue');assert.equal(currentState(ctx.chat).seconds,5);
+  ctx.chat.push({is_user:true,mes:'晚上好。'});await generate('normal');
+  const next=ctx.chat[2].extra.larreDiceFloorV2;
+  ctx.chat.push({mes:'晚上好。<!--LR-'+next.token+' {"checks":[],"effects":[],"expected":[]} -->'});
+  events.emit('received',3,'normal');assert.equal(next.campaign.rolls.length,0);assert.equal(currentState(ctx.chat).seconds,5);
+  assert.deepEqual(unexpected,[]);
+ }finally{globalThis.fetch=oldFetch;}
+});
+
+test('inline dice queues are independent by die type and survive a JSON round trip',()=>{
+ const ctx={chat:[{is_user:true,mes:'看看展品'}]}, turn={token:'0123456789abcdef',dice:[20,38,89,70],events:{items:[],order:[]},reactions:{items:[],order:[]}};
+ const frame=prepareInline(ctx,turn,{},()=>.99), saved=JSON.parse(JSON.stringify(turn));
+ const checks=[check({kind:'table',sides:6,options:['来信','纪念章']}),check({mode:'adv',kind:'opposed',opponentMod:0}),check({when:-2})];
+ const plan={checks,effects:[],expected:['纪念章',true,null]};
+ assert.equal(prepareInline(ctx,saved,{},()=>{throw Error('unexpected redraw');}).prompt,frame.prompt);
+ const result=settleInline(saved,frame,JSON.stringify(plan));assert.deepEqual(result.rolls[1].dice,[20,20]);assert.equal(result.rolls[0].total,6);assert.ok(result.rolls[2].skipped);
+ assert.throws(()=>settleInline(saved,frame,JSON.stringify({...plan,expected:['来信',true,null]})),/核对不符/);
 });

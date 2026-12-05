@@ -8,8 +8,8 @@ import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry, launcherVisible, releaseLabel, saveLauncherVisible } from './floating-entry.js';
-import { prepareCampaign, narration } from './rpg-host.js';
-import { describeTurn, attachReceipt } from './rpg-engine.js';
+import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-host.js';
+import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
 
@@ -93,7 +93,8 @@ let judgeJob = null;
 const standardNotes = new Set(Object.values(BUILT_INS).flatMap(p => [...p.events, ...p.reactions].map(row => row[2])));
 const generationNames = { normal:'正常生成', regenerate:'重新生成', swipe:'切换候选回复', continue:'继续生成' };
 function modeLabel(cfg) {
-    if (chatKey() && cfg.chatProfiles?.[chatKey()]?.rpgMode === 'plus') return releaseLabel;
+    const profile = cfg.chatProfiles?.[chatKey()];
+    if (profile?.rpgMode === 'plus') return profile.rpgJudge ? '跑团 · 前置裁判' : '跑团 · 随主楼结算';
     if (!cfg.judgeEnabled) return '正文同次判定';
     const name = {main:'跟随主 API', custom:'独立 API', profile:'酒馆连接'}[cfg.judgeRoute] || '未识别的连接';
     return '独立裁判 · ' + name;
@@ -361,6 +362,43 @@ function generationEnded() {
     }, 3000);
 }
 
+function receiveInline(ctx, msg, id, pending) {
+    const {turn, inline, log} = pending;
+    const item = readRecord(msg.mes, turn.token);
+    if (!item && !msg.mes.includes('<!--LR-' + turn.token) && /<!--LR-[a-f0-9]{16}\s/.test(msg.mes)) return;
+    clearInjection();
+    finishPending();
+    const text = stringHash(String(ctx.chat[playerIndex(ctx)]?.mes ?? ''));
+    if (inline.state.head !== stateBefore(ctx).head || inline.text !== text) {
+        log('生成期间玩家输入或上文分支已更改，本次结算已跳过。','notice');
+        return;
+    }
+    if (item) {
+        msg.mes = item.body;
+        const i = msg.swipe_id ?? 0;
+        const swipe = readRecord(msg.swipes?.[i], turn.token);
+        if (swipe) msg.swipes[i] = swipe.body;
+        const display = readRecord(msg.extra?.display_text, turn.token);
+        if (display) msg.extra.display_text = display.body;
+    }
+    try {
+        if (!item || !msg.mes.trim()) throw Error('缺少完整的正文或本楼结算记录');
+        if (msg.mes.includes('<!--LR-')) throw Error('本次回复含多条结算记录');
+        const receipt = settleInline(turn, inline, item.record);
+        attachReceipt(msg, receipt);
+        turn.campaign = receipt;
+        delete turn.campaignIssue;
+        log(describeTurn(receipt));
+    } catch (error) {
+        const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
+        turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), reason};
+        log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
+    }
+    if (item) ctx.updateMessageBlock?.(id, msg);
+    Promise.resolve(ctx.saveChat?.()).catch(()=>log('本次存档未保存到磁盘。','error'));
+    renderCampaign?.();
+}
+
 function receiveVerdict(id, type) {
     const pending = pendingVerdict, ctx = context();
     if (!pending || !isEnabledHere() || pending.key !== chatKey() || ['quiet','impersonate','first_message'].includes(type)) return;
@@ -368,6 +406,7 @@ function receiveVerdict(id, type) {
     if (!msg || msg.is_user || msg.is_system || Number(id) !== ctx.chat.length - 1) return;
     const {owner} = currentFloor(ctx, initSettings(), pending.key);
     if (owner[FLOOR_FIELD] !== pending.turn) return;
+    if (pending.inline) { receiveInline(ctx,msg,id,pending); return; }
     clearInjection();
     if (pending.campaign) {
         finishPending();
@@ -462,7 +501,12 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         let judged = false;
         let judgeCancelled = false;
         let campaign = null;
-        if (plus) {
+        let inline = null;
+        if (plus && !profile.rpgJudge) {
+            const frame = prepareInline(ctx,turn,profile,rand01);
+            campaign = frame.campaign ?? null;
+            if (!campaign) inline = frame;
+        } else if (plus) {
             const controller = new AbortController();
             judgeJob=controller;
             const timeout=setTimeout(()=>controller.abort('timeout'),60000);
@@ -518,9 +562,9 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                 updateRerollButton();
             }
         }
-        const prompt = campaign ? narration(campaign) : storyPrompt(turn, standardNotes);
+        const prompt = inline?.prompt ?? (campaign ? narration(campaign) : storyPrompt(turn, standardNotes));
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, fixed:Boolean(campaign || turn.verdict)};
+        pendingVerdict = {turn, key, type, log, campaign, inline, fixed:Boolean(campaign || (!plus && turn.verdict))};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
@@ -538,6 +582,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         ctx.setExtensionPrompt(PROMPT_KEY, slot, IN_CHAT, EVENT_DEPTH, false, SYSTEM_ROLE,
             () => injectedChat === key && chatKey() === key && isEnabledHere());
         updateRerollButton();
+        if(inline){log(label+' · 随主楼生成，额外模型请求 0 次。');return;}
         if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
         const reused = turn.verdict && !judged ? '沿用本楼已确认裁定。' : '';
@@ -782,11 +827,10 @@ function updateScope() {
 function renderJudgeControls() {
     const cfg = initSettings();
     if (!root || !cfg) return;
-    root.querySelector('#lr-judge-on').checked = cfg.judgeEnabled;
     const plus=chatKey() && profileFor(cfg).rpgMode==='plus';
-    root.querySelector('#lr-judge-on').disabled=Boolean(plus);
-    root.querySelector('#lr-judge-on').checked=Boolean(plus || cfg.judgeEnabled);
-    root.querySelector('#lr-judge-options').hidden = !(cfg.judgeEnabled || plus);
+    const enabled=plus ? Boolean(profileFor(cfg).rpgJudge) : cfg.judgeEnabled;
+    root.querySelector('#lr-judge-on').checked=enabled;
+    root.querySelector('#lr-judge-options').hidden = !enabled;
     const select = root.querySelector('#lr-judge-profile');
     const saved = cfg.judgeRoute === 'profile' ? 'profile:' + cfg.judgeProfileId : cfg.judgeRoute;
     const options = [new Option('跟随主 API','main'),new Option('独立 API','custom')];
@@ -794,7 +838,7 @@ function renderJudgeControls() {
     if (!options.some(o => o.value === saved)) options.push(new Option('已选连接不可用', saved));
     select.replaceChildren(...options);
     select.value = saved;
-    const custom = (cfg.judgeEnabled || plus) && cfg.judgeRoute === 'custom';
+    const custom = enabled && cfg.judgeRoute === 'custom';
     root.querySelector('#lr-judge-fields').hidden = !custom;
     const address = root.querySelector('#lr-judge-address'), model = root.querySelector('#lr-judge-model'), key = root.querySelector('#lr-judge-key');
     if (document.activeElement !== address) address.value = cfg.judgeAddress || '';
@@ -859,7 +903,7 @@ function buildUI() {
           <details class="lr-drawer lr-settings"><summary>玩法与设置</summary>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
           <section id="lr-campaign" hidden>
-            <p class="lr-help">新楼先请裁判读取本卡与世界书，再由本机掷骰。首次结算共两次模型请求，同楼重写复用结果。</p>
+            <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>
             <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
           </section>
           <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示悬浮窗</label>
@@ -916,7 +960,9 @@ function buildUI() {
     root.querySelector('#lr-reroll').addEventListener('click', rerollFloor);
     root.querySelector('#lr-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
     root.querySelector('#lr-judge-on').addEventListener('change', e => {
-        initSettings().judgeEnabled = e.target.checked;
+        const cfg = initSettings();
+        if (chatKey() && profileFor(cfg).rpgMode === 'plus') profileFor(cfg).rpgJudge = e.target.checked;
+        else cfg.judgeEnabled = e.target.checked;
         if (!e.target.checked) judgeJob?.abort('judge-off');
         persist(); updateScope();
     });
@@ -989,7 +1035,13 @@ export function onActivate() {
     }
     if (types.GENERATE_AFTER_DATA) ctx.eventSource.on(types.GENERATE_AFTER_DATA, afterData);
     if (types.CHAT_COMPLETION_SETTINGS_READY) ctx.eventSource.on(types.CHAT_COMPLETION_SETTINGS_READY, checkOutgoing);
-    if (types.MESSAGE_RECEIVED) ctx.eventSource.on(types.MESSAGE_RECEIVED, receiveVerdict);
+    if (types.MESSAGE_RECEIVED) ctx.eventSource.on(types.MESSAGE_RECEIVED, (id,type)=>{
+        receiveVerdict(id,type);
+        if (extensionActive && !['quiet','impersonate'].includes(type)) terminal?.invalidate();
+    });
+    if (types.WORLDINFO_UPDATED) ctx.eventSource.on(types.WORLDINFO_UPDATED,()=>{
+        if (extensionActive) terminal?.invalidate();
+    });
     if (types.GENERATION_ENDED) ctx.eventSource.on(types.GENERATION_ENDED, generationEnded);
     if (types.GENERATION_STOPPED) ctx.eventSource.on(types.GENERATION_STOPPED, () => {
         judgeJob?.abort();

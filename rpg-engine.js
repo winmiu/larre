@@ -34,7 +34,6 @@ export function currentState(chat, end=chat.length, history) {
 }
 export const playerIndex=ctx=>ctx.chat.findLastIndex(m=>m?.is_user);
 export function stateBefore(ctx){const i=playerIndex(ctx);return currentState(ctx.chat,i<0?0:i);}
-function die(sides,random){return 1+Math.floor(random()*sides);}
 function condition(ref, rolls) {
  if(ref==null || ref===0) return true;
  whole(ref,-rolls.length,rolls.length);
@@ -51,7 +50,7 @@ const pressureResults = [
  ['暂时失控','慌乱','闪回','无力','僵住','动摇'],
  ['坚韧不屈','无畏决意','专注洞察','昂扬战意','舍己守护','沉着自持']
 ];
-export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.random,pools={}}) {
+export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={}}) {
  if(!plan || !Array.isArray(plan.checks) || !Array.isArray(plan.effects) || plan.checks.length>limit || plan.effects.length>36) throw Error('裁判计划格式或检定数量有误');
  const rules=enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
  const changes=new Map(), rolls=[], notes=[];
@@ -108,15 +107,15 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
   if(c.focus===true && (before(who,'决心','决心')?.value??0)>0 && !readonly('决心','决心') && abilityCheck){
    focus=true;mode='adv'; record(who,'决心','决心',before(who,'决心','决心').value-1,'本次使用决心');
   }
-  const dice=[die(faces,random)];
-  if(mode!=='normal' && abilityCheck) dice.push(die(faces,random));
+  const dice=[rollDie(faces)];
+  if(mode!=='normal' && abilityCheck) dice.push(rollDie(faces));
   const raw=mode==='dis'?Math.min(...dice):Math.max(...dice);
   let dc, total=(focus?Math.max(15,raw):raw)+base,success,detail='';
   if(kind==='event'){total=raw+mod;detail=total<=6?'平静':total<=11?'环境事件':total<=17?'实体遭遇':'复合事件';success=total>6;}
   else if(kind==='table'){total=raw;const options=c.options;if(!Array.isArray(options)||options.length<2||options.length>faces)throw Error('随机表缺少本卡候选');detail=word(options[Math.floor((raw-1)*options.length/faces)],95);success=true;}
   else if(kind==='reliability'){dc=whole(before(who,'耐久',c.item)?.value??c.dc,0,100);total=raw;success=raw<=dc;detail=success?'可用':'故障';}
   else {
-   dc=kind==='opposed'?die(20,random)+whole(c.opponentMod,-20,40,0):whole(c.dc,1,80);
+   dc=kind==='opposed'?rollDie(20)+whole(c.opponentMod,-20,40,0):whole(c.dc,1,80);
    success=raw===20 || (raw!==1 && (kind==='opposed'?total>dc:total>=dc));
   }
   rolls.push({name,who,basis,kind,faces,dice,total,dc,success,detail,mode});
@@ -149,8 +148,8 @@ export function settle(plan, {state,flags,readOnly=[],limit=10,random=Math.rando
   }
   if(field==='压力'){const cap=Math.max(10,40+Math.floor((attribute(state,who,'意志',10)-10)/2)*10);
    if(value>=cap && previous<cap){
-    const save=die(20,random)+Math.floor((attribute(state,who,'意志',10)-10)/2);
-    const face=die(6,random), passed=save>=15, result=pressureResults[Number(passed)][face-1];
+    const save=rollDie(20)+Math.floor((attribute(state,who,'意志',10)-10)/2);
+    const face=rollDie(6), passed=save>=15, result=pressureResults[Number(passed)][face-1];
     notes.push(who+' 满压豁免 '+save+'/15 · d6='+face+' · '+result);
     if(passed)record(who,field,name,Math.floor(cap/2),'满压豁免成功');
     if(!readonly('状态','压力反应'))record(who,'状态','压力反应',result,'满压豁免与反应表');

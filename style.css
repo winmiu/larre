@@ -167,6 +167,7 @@
 #larre-root .lr-sheet-group { border-top:1px solid var(--lr-line); padding:5px 0; }
 #larre-root .lr-sheet-group summary { cursor:pointer; padding:4px 0; }
 #larre-root .lr-table-scroll { overflow:auto; margin:.3em 0; }
+#larre-root .lr-sheet-search { width:100%; margin:8px 0 2px; padding:6px 9px; font:inherit; color:inherit; background:transparent; border:1px solid var(--lr-line); border-radius:7px; }
 #larre-root .lr-table-scroll table { width:100%; border-collapse:collapse; font-size:12px; }
 #larre-root .lr-table-scroll :is(th,td) { min-width:3.5em; text-align:left; vertical-align:top; padding:5px; border-bottom:1px solid var(--lr-line); }
 #larre-root .lr-radio { display:grid; gap:9px; }

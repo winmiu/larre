@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.3';
+export const releaseLabel = 'larre v0.1.4';
 const visibilityKey = 'larreDice.mikuLauncher.visible';
 
 export function launcherVisible(settings) {

@@ -84,12 +84,32 @@ export function setupTerminal(root, getContext, getKey) {
         if (select.value!=='plus') { select.value='plus'; select.dispatchEvent(new Event('change')); }
         if (!enabled.checked) enabled.click();
     },'lr-btn');
-    top.append(back,summary,start,reload); home.append(top,grid,detail);
+    const filter = node('input',null,'lr-sheet-search');
+    filter.type='search'; filter.placeholder='搜索本页资料'; filter.setAttribute('aria-label',filter.placeholder);
+    const matches = node('small',null,'lr-help'); matches.setAttribute('role','status');
+    filter.addEventListener('input',filterRows);
+    top.append(back,summary,start,reload); home.append(top,grid,filter,matches,detail);
     const radio = radioPlayer();
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
-    let records = [], snapshot = null;
+    let records = [], snapshot = null, stale=false;
+    function filterRows() {
+        const query=filter.hidden ? '' : filter.value.trim().toLocaleLowerCase();
+        let total=0;
+        for(const block of detail.querySelectorAll('[data-sheet]')){
+            let count=0;
+            for(const row of block.querySelectorAll('tbody tr')){
+                row.hidden=!!query && !Array.from(row.cells).some(cell=>cell.textContent.toLocaleLowerCase().includes(query));
+                if(!row.hidden) count++;
+            }
+            block.hidden=!!query && !count;
+            if(query && count)block.open=true;
+            total+=count;
+        }
+        matches.hidden=!query;
+        matches.textContent=query ? (total ? '找到 '+total+' 条记录' : '本页没有匹配的记录') : '';
+    }
     function choose(id) {
-        active = id; render();
+        active = id; filter.value=''; render();
         if (active) back.focus();
     }
     for (const [id,title,icon] of pages) {
@@ -110,6 +130,8 @@ export function setupTerminal(root, getContext, getKey) {
     }
     function render() {
         grid.hidden = !!active; detail.hidden = back.hidden = !active;
+        filter.hidden = !active || active==='radio';
+        matches.hidden = true;
         const meters = nativeMeters(snapshot);
         summary.textContent = pending ? '正在读取本卡资料…' : (!key ? '尚未打开聊天' :
             (tables.size ? '已读取 '+tables.size+' 张卡内表' : '本局资料') + (partial ? ' · 部分世界书未能读取' : ''));
@@ -132,6 +154,7 @@ export function setupTerminal(root, getContext, getKey) {
             if (id==='3NoMc1wI' && snapshot?.chat) currentState(snapshot.chat,snapshot.chat.length,history);
             const ledger = records.filter(e=>fieldSheet(e.field)===id);
             const block = node('details',null,'lr-sheet-group');
+            block.dataset.sheet=id;
             const count = ledger.length + publicRows.length + history.length + native.reduce((a,b)=>a+b.rows.length,0);
             block.open = count>0;
             block.append(node('summary',name+' · '+count));
@@ -153,12 +176,14 @@ export function setupTerminal(root, getContext, getKey) {
         const rules = node('details',null,'lr-sheet-group'); rules.append(node('summary','玩法规则'));
         for (const [,,name,,rule] of entries) { rules.append(node('h4',name),node('p',rule)); }
         if (entries.length) detail.append(rules);
+        filterRows();
     }
     async function sync(force=false) {
         const ctx = getContext(), nextKey = getKey();
-        if (!force && nextKey === key) return;
+        if (!force && nextKey === key && !stale) return;
+        stale=false;
         const serial = ++revision;
-        if (nextKey !== key) { active = null; records = []; tables = new Map(); }
+        if (nextKey !== key) { active = null; filter.value=''; records = []; tables = new Map(); }
         key = nextKey; snapshot = key ? ctx : null; partial = false; pending = Boolean(key);
         render();
         if (!key) return;
@@ -170,13 +195,18 @@ export function setupTerminal(root, getContext, getKey) {
         finally { if (serial === revision) { pending = false; render(); } }
     }
     function refresh(state) {
-        sync();
+        if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
         const mode = root.querySelector('#lr-mode'), toggle = root.querySelector('#lr-enabled');
         start.hidden = !key || (mode.value==='plus' && toggle.checked);
         start.disabled = mode.disabled || toggle.disabled;
         const ctx = getContext();
         records = key && ctx?.chat ? Object.values((state ?? currentState(ctx.chat)).entries) : [];
-        if (active && active !== 'radio') render();
+        if (active !== 'radio') render();
     }
-    return {refresh,stop:radio.reset};
+    root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});
+    function invalidate() {
+        stale=true;
+        if(root.querySelector('.lr-shell').open) refresh();
+    }
+    return {refresh,invalidate,stop:radio.reset};
 }
