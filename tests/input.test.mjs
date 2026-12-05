@@ -192,7 +192,7 @@ test('a dedicated judge validates final text parts and does not accept hidden re
             assert.equal(wire.reverse_proxy,'https://dice.invalid/v1');
             assert.equal(wire.max_completion_tokens,1024);
             assert.equal(wire.max_tokens,undefined);
-            assert.match(wire.messages[0].content,/【雪初音跑团·独立裁判】/);
+            assert.match(wire.messages[0].content,/【larre·独立裁判】/);
             assert.doesNotMatch(wire.messages[0].content,/d100=|<!--LR-|依主预设/);
             return Response.json(reply);
         };
@@ -251,7 +251,7 @@ test('a failed custom judge stops narration; retry keeps the floor and only send
         assert.match(JSON.stringify(cfg.runLogs[key][0].steps),/鉴权失败/);
         const result=await generate('regenerate');
         assert.match(result,/本楼裁定.*修表工具齐全/);
-        assert.doesNotMatch(result,/<!--LR-|【雪初音跑团·独立裁判】/);
+        assert.doesNotMatch(result,/<!--LR-|【larre·独立裁判】/);
         assert.equal(await generate('continue'),result);
         assert.equal(floor.die,die);
         assert.deepEqual([calls,stories],[2,2]);
@@ -260,7 +260,7 @@ test('a failed custom judge stops narration; retry keeps the floor and only send
 });
 
 test('the budgeted slot becomes one final instruction without changing preset or assistant prefill', () => {
-    const text='【雪初音跑团】本楼交锋失败。', slot=budgetSlot(text);
+    const text='【larre】本楼交锋失败。', slot=budgetSlot(text);
     const prefill=Object.freeze({role:'assistant',content:'故事开场。'});
     const preset=Object.freeze({role:'system',content:'遵守正文格式。'});
     for (const budgeted of [[], [{role:'system',content:slot}], [{role:'system',content:'前文'+slot+'后文'}],
@@ -357,7 +357,7 @@ test('one preset position survives across both judge modes, retries, and concurr
             const turn=ctx.chat[0].extra.larreDiceFloorV2;
             assert.equal(floor??=turn,turn);
             const input=cfg.runInputs[key][cfg.runLogs[key][0].inputId];
-            assert.ok(input.startsWith(independent?'【雪初音跑团·本楼裁定】':'【雪初音跑团】'));
+            assert.ok(input.startsWith(independent?'【larre·本楼裁定】':'【larre】'));
             const auto=ctx.extensionPrompts[slot].value, tagged=transient[0].mes;
             assert.equal(ctx.chat[0].mes,'我修表。');
             const usePreset=i!==1 && i!==4;
@@ -396,7 +396,7 @@ test('one preset position survives across both judge modes, retries, and concurr
 });
 
 test('text completions put data at one surviving anchor or the reserved slot and keep the assistant prefix', () => {
-    const input='【雪初音跑团】d100=12', slot=budgetSlot(input), tag=requestTag(42);
+    const input='【larre】d100=12', slot=budgetSlot(input), tag=requestTag(42);
     const before='前\n',after='\n后',tail='\n助手：';
     const data=before+presetSlot+after+slot+tag+presetSlot+tail;
     assert.deepEqual(placeInText(data,input,tag),{value:before+input+after+tail,preset:true});
@@ -408,7 +408,7 @@ test('text completions put data at one surviving anchor or the reserved slot and
 });
 
 test('automatic workflow placement respects enabled entries, triggers, roles, and an explicit position', () => {
-    const body='[行动判定]\n核对目标与环境。', input='【雪初音跑团】本楼数据';
+    const body='[行动判定]\n核对目标与环境。', input='【larre】本楼数据';
     const row={identifier:'flow',role:'system',name:'冒险写作流程',content:body,injection_trigger:['normal']};
     const settings={prompts:[row],prompt_order:[{character_id:100001,order:[{identifier:'flow',enabled:true}]}]};
     const ctx={mainApi:'openai',chatCompletionSettings:settings,chat:[]};
@@ -433,10 +433,10 @@ test('automatic workflow placement respects enabled entries, triggers, roles, an
 test('text workflow is located only from the active settings; cropped or duplicate headings fall back', () => {
     const template='{{system}}\n## 思维链\n按这里的步骤开场。\n{{description}}';
     const ctx={mainApi:'textgenerationwebui',powerUserSettings:{context:{story_string:template}},chat:[]};
-    const candidates=workflowCandidates(ctx,'normal'), input='【雪初音跑团】骰序', tag=requestTag(91);
+    const candidates=workflowCandidates(ctx,'normal'), input='【larre】骰序', tag=requestTag(91);
     const raw='人设\n## 思维链\n按这里的步骤开场。\n背景\n玩家'+tag+budgetSlot(input)+'\n助手：';
     const placed=placeInText(raw,input,tag,candidates);
-    assert.equal(placed.workflow,'上下文模板');assert.match(placed.value,/## 思维链\n【雪初音跑团】骰序\n按这里的步骤开场/);
+    assert.equal(placed.workflow,'上下文模板');assert.match(placed.value,/## 思维链\n【larre】骰序\n按这里的步骤开场/);
     assert.equal(placed.value.split(input).length,2);assert.ok(placed.value.endsWith('助手：'));
     for(const value of [raw.replace('## 思维链','节选'),raw+'\n## 思维链\n']) {
         const result=placeInText(value,input,tag,candidates);assert.equal(result.workflow,undefined);assert.equal(result.value.split(input).length,2);

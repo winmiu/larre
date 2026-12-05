@@ -1,12 +1,12 @@
 {
-  "display_name": "雪初音跑团",
+  "display_name": "larre",
   "loading_order": 90,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

@@ -7,7 +7,7 @@ import { workflowCandidates } from './workflow-position.js';
 import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
-import { createFloatingEntry, launcherVisible, saveLauncherVisible } from './floating-entry.js';
+import { createFloatingEntry, launcherVisible, releaseLabel, saveLauncherVisible } from './floating-entry.js';
 import { prepareCampaign, narration } from './rpg-host.js';
 import { describeTurn, attachReceipt } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
@@ -91,7 +91,7 @@ let judgeJob = null;
 const standardNotes = new Set(Object.values(BUILT_INS).flatMap(p => [...p.events, ...p.reactions].map(row => row[2])));
 const generationNames = { normal:'正常生成', regenerate:'重新生成', swipe:'切换候选回复', continue:'继续生成' };
 function modeLabel(cfg) {
-    if (chatKey() && cfg.chatProfiles?.[chatKey()]?.rpgMode === 'plus') return 'Plus 跑团 · 前置裁判';
+    if (chatKey() && cfg.chatProfiles?.[chatKey()]?.rpgMode === 'plus') return releaseLabel;
     if (!cfg.judgeEnabled) return '正文同次判定';
     const name = {main:'跟随主 API', custom:'独立 API', profile:'酒馆连接'}[cfg.judgeRoute] || '未识别的连接';
     return '独立裁判 · ' + name;
@@ -181,7 +181,7 @@ function profileFor(cfg, key = chatKey()) {
     }
     return cfg.chatProfiles[key];
 }
-function persist() { try { context()?.saveSettingsDebounced?.(); } catch (e) { console.warn('[Larre] save', e); } }
+function persist() { try { context()?.saveSettingsDebounced?.(); } catch (e) { console.warn('[larre] save', e); } }
 function chatKey() {
     const c = context();
     if (!c?.chatId) return '';
@@ -474,7 +474,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                 if(!controller.signal.aborted || controller.signal.reason==='timeout'){
                     const detail=controller.signal.aborted?'等待超过60秒':error instanceof SyntaxError?'裁判未返回完整 JSON':cleanText(error.message,160);
                     log('跑团裁定未完成：'+detail+'。再次生成可重试。','error');
-                    globalThis.toastr?.warning?.(detail,'雪初音跑团');
+                    globalThis.toastr?.warning?.(detail,'larre');
                 }
                 abort(true);return;
             } finally {clearTimeout(timeout);if(judgeJob===controller)judgeJob=null;}
@@ -503,7 +503,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                     if (controller.signal.reason === 'timeout') detail = '等待超过 60 秒';
                     log(mode + '失败：' + detail + '。本次正文已停止，本楼骰点保留，可重新生成。', 'error');
                     abort(true);
-                    globalThis.toastr?.warning?.(detail + '。详情见雪初音跑团运行日志。', '独立裁判失败，本次正文已停止');
+                    globalThis.toastr?.warning?.(detail + '。详情见 larre 运行日志。', '独立裁判失败，本次正文已停止');
                     return;
                 }
             } finally {
@@ -535,7 +535,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
         const reused = turn.verdict && !judged ? '沿用本楼已确认裁定。' : '';
-        const requests = judgeCancelled ? '之前启动的裁判已取消。' : reused + '雪初音跑团模型请求 ' + (judged ? 1 : 0) + ' 次。';
+        const requests = judgeCancelled ? '之前启动的裁判已取消。' : reused + 'larre 模型请求 ' + (judged ? 1 : 0) + ' 次。';
         log((turn.verdict ? '已准备本楼已确认裁定。' : '已准备同次裁定。') + prompt.length + ' 字符，' + requests, 'info', prompt);
         if (turn.verdict) logDiceUsage(turn, log);
     } catch {
@@ -574,7 +574,7 @@ function afterData(data, dryRun) {
         d.preset = result.preset;
         d.workflow = result.workflow;
         if (result.value.includes(d.prompt)) logPlacement(d);
-        else d.log('已组装文本请求，未找到完整的雪初音跑团提示。', 'notice');
+        else d.log('已组装文本请求，未找到完整的 larre 提示。', 'notice');
     }
 }
 
@@ -600,7 +600,7 @@ function checkOutgoing(data) {
     if (!result.existing) { d.preset = result.preset; d.workflow = result.workflow; }
     d.sent = true;
     logPlacement(d);
-    d.log('已在酒馆发往接口的正文请求中核对到雪初音跑团。');
+    d.log('已在酒馆发往接口的正文请求中核对到 larre。');
 }
 
 function customize(cfg) {
@@ -824,21 +824,21 @@ function buildUI() {
     root = el('section', 'lr-root'); root.id = 'larre-root';
     root.innerHTML = `
       <details class="lr-shell">
-        <summary class="lr-title"><span aria-hidden="true">🎲</span> 雪初音跑团 <span class="lr-fold" aria-hidden="true">⌄</span></summary>
+        <summary class="lr-title"><span aria-hidden="true">🎲</span> ${releaseLabel} <span class="lr-fold" aria-hidden="true">⌄</span></summary>
         <div class="lr-content">
           <div class="lr-onbar">
             <div><b id="lr-enable-label">当前聊天启用</b><div id="lr-scope" class="lr-sub"></div></div>
             <label class="lr-switch"><input id="lr-enabled" type="checkbox" aria-labelledby="lr-enable-label" /><span></span></label>
           </div>
 
-          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">Plus 完整跑团 · d20</option></select></div>
+          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
           <section id="lr-campaign" hidden>
             <p class="lr-help">新楼先请裁判读取本卡与世界书，再由本机掷骰。首次结算共两次模型请求，同楼重写复用结果。</p>
             <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
             <details class="lr-drawer"><summary>本局账本</summary><small id="lr-elapsed"></small><pre id="lr-sheet"></pre></details>
             <details class="lr-drawer"><summary>本楼结算</summary><pre id="lr-last"></pre></details>
           </section>
-          <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示雪初音悬浮窗</label>
+          <label class="lr-launcher-choice"><input id="lr-show-launcher" type="checkbox"> 显示悬浮窗</label>
           <label class="lr-limit">每楼备骰上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
           <p class="lr-help" id="lr-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
           <details class="lr-drawer" id="lr-log"><summary>运行日志</summary><div class="lr-log-status"></div><button id="lr-reroll" class="lr-btn" type="button">重新摇骰子</button><p class="lr-help">只重掷本楼。可先删除 AI 回复，保留玩家消息，再重掷并生成。</p><div class="lr-log-list"></div></details>
@@ -864,7 +864,7 @@ function buildUI() {
           </details>
           <footer class="lr-foot">
             <small>借鉴名单 · <a href="https://github.com/khangdh0202/SillyTavern-DiceWeaver" target="_blank" rel="noopener noreferrer">DiceWeaver</a>、<a href="https://github.com/brucestarkallen/SillyTavern-Arbiter-Fight-and-Battle" target="_blank" rel="noopener noreferrer">SillyTavern Arbiter</a></small>
-            <small class="lr-signature"><span>v0.1.0</span> winmiu</small>
+            <small class="lr-signature">winmiu</small>
           </footer>
         </div>
       </details>`;
@@ -943,8 +943,8 @@ export function onActivate() {
     activationRegistered = true;
     const types = ctx.eventTypes || ctx.event_types || {};
     const macro = () => types.GENERATE_AFTER_DATA && isEnabledHere() && (delivery || preparingKey === chatKey()) ? presetSlot : '';
-    if (typeof ctx.registerMacro === 'function') ctx.registerMacro('larre', macro, '在此处放入本楼雪初音跑团。');
-    else ctx.macros?.register?.('larre', {description:'在此处放入本楼雪初音跑团。', handler:macro});
+    if (typeof ctx.registerMacro === 'function') ctx.registerMacro('larre', macro, '在此处放入本楼 larre 裁定。');
+    else ctx.macros?.register?.('larre', {description:'在此处放入本楼 larre 裁定。', handler:macro});
     if (types.GENERATION_STARTED) ctx.eventSource.on(types.GENERATION_STARTED, (type, _options, dryRun) => {
         if (dryRun) return;
         if (Object.hasOwn(generationNames, type)) preparingKey = chatKey();
@@ -956,10 +956,10 @@ export function onActivate() {
     };
     if (ctx.SlashCommandParser?.addCommandObject && ctx.SlashCommand?.fromProps) {
         ctx.SlashCommandParser.addCommandObject(ctx.SlashCommand.fromProps({
-            name:'larre', callback:openSettings, helpString:'打开雪初音跑团功能面板，可恢复 雪初音悬浮窗。',
+            name:'larre', callback:openSettings, helpString:'打开 larre 面板，可恢复悬浮窗。',
         }));
     } else if (ctx.registerSlashCommand) {
-        ctx.registerSlashCommand('larre', openSettings, [], '打开雪初音跑团设置', true, true);
+        ctx.registerSlashCommand('larre', openSettings, [], '打开 larre 设置', true, true);
     }
     if (types.GENERATE_AFTER_DATA) ctx.eventSource.on(types.GENERATE_AFTER_DATA, afterData);
     if (types.CHAT_COMPLETION_SETTINGS_READY) ctx.eventSource.on(types.CHAT_COMPLETION_SETTINGS_READY, checkOutgoing);

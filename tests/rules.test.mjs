@@ -174,8 +174,9 @@ test('annotated values, equivalent outcomes, and skipped optional branches prese
 test('only an explicit matching current-reply receipt recovers an omitted record or missing goal', () => {
     const turn={dice:[19,55],token:'abc'};
     const math='行|一般50|中性0|阈值50，取第一骰d100=19≤50，成功';
-    const line='- 雪初音跑团检定：赶到站台（'+math+'）。事/人按剧情自然推进略过。';
+    const line='- larre检定：赶到站台（'+math+'）。事/人按剧情自然推进略过。';
     const msg={mes:'故事。',extra:{reasoning:line}};
+    assert.ok(inspectReply(turn,{mes:'故事。',extra:{reasoning:line.replace('larre','雪初音跑团')}},null,'normal').verdict);
     assert.match(inspectVerdict(turn,math).problem,/19 ≤ 50，成功.*缺少「目标或依据」/);
     assert.match(inspectReply(turn,msg,null,'normal').verdict[0],/赶到站台.*19 ≤ 50，成功/);
     assert.match(inspectReply(turn,msg,{body:'故事。',record:math},'normal').notes[0],/补全/);

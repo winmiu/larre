@@ -88,5 +88,5 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
  return {...outcome,id:stringHash(JSON.stringify([turn.token,state.head,text,outcome])),base:state.head,text};
 }
 export function narration(c){
- return '【雪初音跑团 · 本楼已结算】\n'+describeTurn(c)+'\n经过 '+c.seconds+' 秒。依据当前角色卡继续叙事，落实实际发生的结果，NPC只知道他们可以知道的事；保留原卡正文格式、通讯及变量更新。骰点与账本仅显示在扩展面板。';
+ return '【larre · 本楼已结算】\n'+describeTurn(c)+'\n经过 '+c.seconds+' 秒。依据当前角色卡继续叙事，落实实际发生的结果，NPC只知道他们可以知道的事；保留原卡正文格式、通讯及变量更新。骰点与账本仅显示在扩展面板。';
 }

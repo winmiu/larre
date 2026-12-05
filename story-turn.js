@@ -34,7 +34,7 @@ const sceneRules = '只判本楼实际尝试且有悬念的动作及对象，依
 
 export function judgePrompt(turn, omittedNotes) {
     const lines = [
-        '【雪初音跑团·独立裁判】最多' + floorDice(turn).length + '骰。' + sceneRules,
+        '【larre·独立裁判】最多' + floorDice(turn).length + '骰。' + sceneRules,
         '只列条件，每项一行：行|难度|临场|*|目标／依据；战|世界|强弱|临场|敌人数|*|目标／依据；略|事实 或 缓|事实。',
         '有前提时在行首写 ?1成: 或 ?1败:（1指所列第1个行/战），条件未满足不耗骰。',
         '难度=很容易/容易/一般/困难/极难/客观不可能；世界=现实/一般/严格阶位；强弱=明显劣势/劣势/相当/优势/明显优势；临场=不利/中性/有利。目标与依据各一短语。',
@@ -47,12 +47,12 @@ export function judgePrompt(turn, omittedNotes) {
 
 export function storyPrompt(turn, omittedNotes) {
     if (turn.verdict?.length) {
-        const verdict = '【雪初音跑团·本楼裁定】动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
+        const verdict = '【larre·本楼裁定】动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
         if (!auditText(turn.verdict)) return verdict + ' 依主预设写故事。';
         return verdict + '（点数/阈值）本楼不补判。' + floorOutcomeRule;
     }
     const lines = [
-        '【雪初音跑团】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn)),
+        '【larre】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn)),
     ];
     if (turn.events.items.length) lines.push('事：自然转场按时地、未完事务。' + describe(turn.events, omittedNotes, false));
     if (turn.reactions.items.length) lines.push('人：未决NPC选择按动机、关系和代价。' + describe(turn.reactions, omittedNotes, false));
@@ -95,7 +95,7 @@ const aliases = {行动:'行',交锋:'战',战斗:'战',事件:'事',NPC反应:'
 // A labelled, complete receipt: no inference from narrative or surrounding model prose.
 function receiptParts(row) {
     if (row.length > 600) return null;
-    const m = /^(?:[-*]\s*)?(?:\*\*)?雪初音跑团(?:检定|判定)(?:\*\*)?\s*[：:]\s*([^<>|｜\r\n]{1,140}?)[（(]((?:行|战)[|｜][^\r\n]{1,280})[)）][。.]?\s*(.*)$/u.exec(row);
+    const m = /^(?:[-*]\s*)?(?:\*\*)?(?:larre|雪初音跑团)\s*(?:检定|判定)(?:\*\*)?\s*[：:]\s*([^<>|｜\r\n]{1,140}?)[（(]((?:行|战)[|｜][^\r\n]{1,280})[)）][。.]?\s*(.*)$/u.exec(row);
     if (!m || (m[3] && !skipExtras.test(m[3]))) return null;
     const fields = m[2].split(/[|｜]/).map(v => v.trim());
     if (fields.length !== (fields[0] === '战' ? 6 : 4)) return null;
@@ -202,7 +202,7 @@ function replyReceipt(body, reasoning) {
         if (typeof text !== 'string') continue;
         let seen = false;
         for (const line of text.split('\n')) {
-            if (/^\s*(?:[-*]\s*)?(?:\*\*)?雪初音跑团(?:检定|判定)(?:\*\*)?\s*[：:]/u.test(line)) {
+            if (/^\s*(?:[-*]\s*)?(?:\*\*)?(?:larre|雪初音跑团)\s*(?:检定|判定)(?:\*\*)?\s*[：:]/u.test(line)) {
                 if (seen) return {problem:'本次回复列了多条检定说明，无法用单项说明确认整楼。'};
                 if (line.length > 600) return {problem:'检定说明超过 600 字，无法识别为单项记录。'};
                 seen = true;

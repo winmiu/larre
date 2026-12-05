@@ -1,3 +1,4 @@
+export const releaseLabel = 'larre v0.1.1';
 const visibilityKey = 'larreDice.mikuLauncher.visible';
 
 export function launcherVisible(settings) {
@@ -47,8 +48,8 @@ export function createFloatingEntry(panel, refresh) {
     const button = document.createElement('button');
     button.id = 'lr-miku-launcher';
     button.type = 'button';
-    button.title = '打开雪初音跑团（可拖动）';
-    button.setAttribute('aria-label', '打开雪初音跑团功能面板');
+    button.title = `打开 ${releaseLabel}（可拖动）`;
+    button.setAttribute('aria-label', '打开 larre 面板');
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', 'lr-settings-dialog');
     button.hidden = true;
@@ -62,7 +63,7 @@ export function createFloatingEntry(panel, refresh) {
     const dialog = document.createElement('dialog');
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
-    dialog.innerHTML = '<header><strong id="lr-dialog-title">雪初音跑团</strong><button type="button" aria-label="关闭雪初音跑团面板">×</button></header>';
+    dialog.innerHTML = `<header><strong id="lr-dialog-title">${releaseLabel}</strong><button type="button" aria-label="关闭 larre 面板">×</button></header>`;
     const portrait=icon.cloneNode();
     portrait.className='lr-portrait';
     dialog.querySelector('header').prepend(portrait);
