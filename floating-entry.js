@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.9';
+export const releaseLabel = 'larre v0.1.10';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';

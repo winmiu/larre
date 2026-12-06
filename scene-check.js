@@ -13,7 +13,7 @@ export function compareRoll(die, chance) {
     return 'd100=' + die + '，成功阈值 ' + chance + '%，' + die + (die <= chance ? ' ≤ ' : ' > ') + chance + '，' + (die <= chance ? '成功' : '失败') + '。';
 }
 
-function savedCheck(line) {
+export function savedCheck(line) {
     if (typeof line !== 'string' || !/^(行动|交锋) · /.test(line)) return null;
     const m = /d100=(\d{1,3})(?:，成功阈值 | \/ 阈值 )(\d{1,3})%，(?:\d+ [≤>] \d+，)?(成功|失败)。$/.exec(line);
     if (!m) return null;

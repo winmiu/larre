@@ -7,11 +7,46 @@ import {prepareInline,sceneFacts,settleInline} from '../rpg-host.js';
 import {stringHash} from '../reply-audit.js';
 import {storyPool} from '../story-turn.js';
 import {collectTables,currentTables,fieldSheet,nativeMeters,pages,sheets} from '../rpg-sheets.js';
+import {classicCounts,poolSizes,reportText} from '../dice-report.js';
+import {floorReport} from '../rpg-panel.js';
 
 const who='玩家', goal='辨认歌单上的签名', basis='对照已经见过的笔迹';
 const check=(x={})=>({module:'growth',who,goal,basis,dc:12,...x});
 const change=(x={})=>({who,field:'物品',name:'邀请函',op:'add',value:1,reason:'收到邀请',...x});
 const run=(checks,effects,options={},extra={})=>settle({checks,effects,...extra},{state:newState(),random:()=>.53,...options});
+
+test('count physical dice separately from outcomes including opposed, pressure and skipped checks',()=>{
+ const r=run([check({mode:'adv',kind:'opposed'}),check({when:1}),check({kind:'table',sides:4,options:['甲','乙']})],
+   [change({field:'压力',name:'压力',value:40})]);
+ assert.deepEqual(r.counts,{used:{4:1,6:1,20:4},success:0,failure:2,draws:2,skipped:1});
+ const text=reportText({counts:r.counts,supply:{source:'inline',confirmed:true,pool:{4:2,6:2,20:6}}});
+ assert.match(text,/已注入 10 颗/);assert.match(text,/用骰 6 颗　未用 4 颗/);assert.match(text,/成功 0 项　失败 2 项/);
+ assert.match(reportText({counts:r.counts,supply:{source:'judge',confirmed:true,pool:{}}}),/预注入候选骰 0 颗/);
+ assert.equal(classicCounts(['行动 · 尝试。d100=7，成功阈值 50%，7 ≤ 50，成功。']).success,1);
+});
+
+test('accept equivalent model values and report the invalid field without committing changes',()=>{
+ const ctx={chat:[{is_user:true,mes:'观察'}]},turn={dice:[1,2],events:{items:[],order:[]},reactions:{items:[],order:[]}};
+ const frame=prepareInline(ctx,turn,{rpgPages:pages.map(([id])=>id)},()=>.55);
+ const plan={seconds:'2',checks:[check({dc:'ＤＣ １２',score:'１０',mod:'+0',when:'0'})],expected:['成功'],
+   effects:[change({field:'档案',name:'身份',op:'set',value:'馆员'}),change({value:'２',when:'1'})]};
+ const receipt=settleInline(turn,frame,JSON.stringify(plan));
+ assert.deepEqual(receipt.changes.map(e=>e.value),['馆员',2]);assert.equal(receipt.counts.success,1);
+ const broken={...plan,effects:[change({value:'两三张'})]};
+ assert.throws(()=>settleInline(turn,frame,JSON.stringify(broken)),err=>
+   /第1条账本变更.*物品.*value/.test(err.message) && err.checked.used[20]===1 && err.checkedRolls[0].dice[0]===12);
+ for(const dc of [false,{},'',-1,81])assert.throws(()=>run([check({dc})],[]),/第1项检定.*难度 dc.*1～80/);
+ assert.equal(currentState(ctx.chat).head,'start');
+});
+
+test('dice report follows the current reply and never carries a result across a swipe or edit',()=>{
+ const text=stringHash('观察'),floor={token:'group'},scope={matches:r=>r.scope==='active'};
+ const report={text,token:floor.token,base:'start',scope:'active',body:stringHash('甲'),reason:'无效'};
+ const ctx={chat:[{is_user:true,mes:'观察'},{mes:'甲',swipe_id:0,swipe_info:[{extra:{larreDiceReports:{plus:report}}},{}]}]};
+ assert.equal(floorReport(ctx,floor,'plus',scope,false),report);
+ ctx.chat[1].swipe_id=1;ctx.chat[1].mes='乙';assert.equal(floorReport(ctx,floor,'plus',scope,false),null);
+ ctx.chat[1].swipe_id=0;ctx.chat[1].mes='甲';ctx.chat[0].mes='离开';assert.equal(floorReport(ctx,floor,'plus',scope,false),null);
+});
 
 test('terminal maps 22 native sheet formats and carries public card values without inventing records',async()=>{
  assert.equal(pages.length,9);assert.equal(sheets.length,22);
@@ -128,14 +163,21 @@ test('default RPG uses only the main reply, rejects missing or conflicting recor
   receive('一楼正文','normal');assert.match(turn.campaignIssue.reason,/缺少/);assert.equal(currentState(ctx.chat).seconds,0);
   assert.equal(await generate('regenerate'),prompt);
   receive('保留这句。'+marker({...plan,expected:[!expected]}),'regenerate');
+  const disputed=ctx.chat[1].extra.larreDiceReports.plus;
+  assert.equal(disputed.partial,true);assert.equal(disputed.counts.used[20],1);
+  assert.match(reportText(disputed),/主楼已注入 \d+ 颗/);
+  assert.ok(!/未用 \d+ 颗/.test(reportText(disputed)));
   assert.match(turn.campaignIssue.reason,/核对不符/);assert.equal(ctx.chat[1].mes,'保留这句。');assert.equal(turn.campaign,undefined);
   await generate('swipe');
   receive('检查了笔迹。'+marker(plan),'swipe');
+  assert.equal(ctx.chat[1].swipe_info[1].extra.larreDiceReports.plus.settled,true);
+  assert.deepEqual(turn.diceReports.plus.supply.pool,poolSizes(turn.campaignDice));
   assert.equal(currentState(ctx.chat).seconds,5);assert.equal(turn.campaignIssue,undefined);
   assert.equal(ctx.chat[1].swipes[0],'旧候选');assert.equal(ctx.chat[1].swipes[1],'检查了笔迹。');assert.equal(ctx.chat[1].extra.display_text,'检查了笔迹。');
   assert.equal(turn.campaign.rolls[0].dice[0],turn.campaignDice[20][0]);
   assert.match(await generate('continue'),/本楼已结算/);
   receive('检查了笔迹。他收好信。','continue');assert.equal(currentState(ctx.chat).seconds,5);
+  assert.equal(turn.diceReports.plus.reused,true);assert.deepEqual(turn.diceReports.plus.supply.pool,poolSizes(turn.campaignDice));
   ctx.chat.push({is_user:true,mes:'晚上好。'});await generate('normal');
   const next=ctx.chat[2].extra.larreDiceFloorV2;
   ctx.chat.push({mes:'晚上好。<!--LR-'+next.token+' {"checks":[],"effects":[],"expected":[]} -->'});

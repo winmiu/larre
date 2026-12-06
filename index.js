@@ -16,6 +16,7 @@ import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
 import {houseRules} from './house-rules.js';
 import {campaignScope} from './rpg-scope.js';
+import {classicCounts, poolSizes} from './dice-report.js';
 
 const MODULE_KEY = 'larre_winmiu_v1';
 const PROMPT_KEY = 'larre_winmiu_injection_v1';
@@ -367,6 +368,16 @@ function generationEnded() {
     }, 3000);
 }
 
+function saveDiceReport(msg, report) {
+    report.body=stringHash(msg.mes??'');
+    report.settled=!!report.counts && !report.reason;
+    const swipe=msg.swipe_info?.[msg.swipe_id??0];
+    for(const target of [msg,swipe].filter(Boolean)) {
+        target.extra??={};
+        (target.extra.larreDiceReports??={})[report.mode]={...report};
+    }
+}
+
 function receiveInline(ctx, msg, id, pending) {
     const {turn, inline, log} = pending;
     const item = readRecord(msg.mes, turn.token);
@@ -379,6 +390,7 @@ function receiveInline(ctx, msg, id, pending) {
         return;
     }
     if (item) {
+        pending.report.supply.confirmed=true;
         msg.mes = item.body;
         const i = msg.swipe_id ?? 0;
         const swipe = readRecord(msg.swipes?.[i], turn.token);
@@ -401,6 +413,7 @@ function receiveInline(ctx, msg, id, pending) {
         attachReceipt(msg, receipt);
         turn.campaign = receipt;
         delete turn.campaignIssue;
+        pending.report.counts=receipt.counts;
         log(describeTurn(receipt));
     } catch (error) {
         const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
@@ -409,8 +422,10 @@ function receiveInline(ctx, msg, id, pending) {
             if (!ctx.chatMetadata) persist();
         }
         turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), scope:inline.scope.key, reason};
+        Object.assign(pending.report,{reason,partial:!!error.checked,counts:error.checked,rolls:error.checkedRolls});
         log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
     }
+    saveDiceReport(msg,pending.report);
     if (item) ctx.updateMessageBlock?.(id, msg);
     Promise.resolve(ctx.saveChat ? ctx.saveChat() : ctx.saveMetadataDebounced?.()).catch(()=>log('本次存档未保存到磁盘。','error'));
     renderCampaign?.();
@@ -428,6 +443,7 @@ function receiveVerdict(id, type) {
     if (pending.campaign) {
         finishPending();
         if (attachReceipt(msg,pending.campaign)) {
+            saveDiceReport(msg,pending.report);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
             pending.log('本楼结算已记入当前剧情分支。');
             renderCampaign?.();
@@ -437,7 +453,9 @@ function receiveVerdict(id, type) {
     if (pending.fixed) {
         finishPending();
         saveAudit(msg,pending.turn,pending.turn.verdict);
+        saveDiceReport(msg,pending.report);
         ctx.saveMetadataDebounced?.();
+        renderCampaign?.();
         return;
     }
     const token = pending.turn.token;
@@ -467,6 +485,9 @@ function receiveVerdict(id, type) {
         if (display) msg.extra.display_text = display.body;
     }
     const {verdict,notes,problem} = review;
+    if(item)pending.report.supply.confirmed=true;
+    Object.assign(pending.report,{counts:classicCounts(verdict),reason:problem});
+    saveDiceReport(msg,pending.report);
     saveAudit(msg,pending.turn,verdict,problem);
     for (const note of notes) pending.log(note);
     if (verdict) {
@@ -520,6 +541,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         let judgeCancelled = false;
         let campaign = null;
         let inline = null;
+        const previousCampaign=turn.campaign;
         const enrolling = plus && dossierFor(ctx,profile)?.status === 'pending' && campaignScope(profile).allowsField('属性');
         if (plus && (!profile.rpgJudge || enrolling)) {
             const frame = prepareInline(ctx,turn,profile,rand01);
@@ -582,8 +604,19 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             }
         }
         const prompt = inline?.prompt ?? (campaign ? narration(campaign) : storyPrompt(turn, standardNotes));
+        const reportMode=plus?'plus':'classic';
+        const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
+        const old=turn.diceReports?.[reportMode];
+        const freshPool=plus?turn.campaignDice:{100:floorDice(turn)};
+        const independent=plus?!!campaign:judged;
+        const supply=reused ? (old?.settled ? old.supply : null) : independent ? {source:'judge',confirmed:true,pool:{}} :
+            {source:'inline',confirmed:false,pool:poolSizes(freshPool)};
+        const report={mode:reportMode,token:turn.token,text:stringHash(String(ctx.chat[playerIndex(ctx)]?.mes??'')),
+            scope:plus?campaignScope(profile).key:null,base:plus?stateBefore(ctx).head:null,
+            limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};
+        (turn.diceReports??={})[reportMode]=report;
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, inline, fixed:Boolean(campaign || (!plus && turn.verdict))};
+        pendingVerdict = {turn, key, type, log, campaign, inline, report, fixed:Boolean(campaign || (!plus && turn.verdict))};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
@@ -604,8 +637,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         if(inline){log(label+' · 随主楼生成，额外模型请求 0 次。');return;}
         if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
-        const reused = turn.verdict && !judged ? '沿用本楼已确认裁定。' : '';
-        const requests = judgeCancelled ? '之前启动的裁判已取消。' : reused + 'larre 模型请求 ' + (judged ? 1 : 0) + ' 次。';
+        const requests = judgeCancelled ? '之前启动的裁判已取消。' : (reused?'沿用本楼已确认裁定。':'') + 'larre 模型请求 ' + (judged ? 1 : 0) + ' 次。';
         log((turn.verdict ? '已准备本楼已确认裁定。' : '已准备同次裁定。') + prompt.length + ' 字符，' + requests, 'info', prompt);
         if (turn.verdict) logDiceUsage(turn, log);
     } catch {
@@ -651,10 +683,15 @@ function afterData(data, dryRun) {
 }
 
 function logPlacement(d) {
+    const report=pendingVerdict?.report;
+    if(report?.supply?.source==='inline' && !report.reused) {
+        report.supply.confirmed=true;
+        renderCampaign?.();
+    }
     d.endedEarly = false;
     updateRerollButton();
     d.log(d.preset ? '已放入预设指定位置（{{larre}}）。' : d.workflow ?
-        '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : '已自动注入。本楼使用独立的写作前判定步骤。');
+        '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : 'larre 判定提示已自动注入本次主楼请求。');
 }
 
 function checkOutgoing(data) {
@@ -901,6 +938,7 @@ function buildUI() {
           <div class="lr-tabs" role="tablist" aria-label="本局面板">
             <button type="button" role="tab" id="lr-tab-home" aria-selected="true" aria-controls="lr-home">本局主页</button>
             <button type="button" role="tab" id="lr-tab-turn" aria-selected="false" aria-controls="lr-turn" tabindex="-1">本楼结算</button>
+            <button type="button" role="tab" id="lr-tab-dice" aria-selected="false" aria-controls="lr-dice" tabindex="-1">骰子统计</button>
             <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
             <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
           </div>
@@ -913,6 +951,10 @@ function buildUI() {
           </section>
           <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0" hidden>
             <div id="lr-outcomes"></div><div id="lr-last"></div>
+          </section>
+          <section class="lr-view" id="lr-dice" role="tabpanel" aria-labelledby="lr-tab-dice" tabindex="0" hidden>
+            <div id="lr-dice-summary"></div>
+            <details id="lr-dice-types" hidden><summary>按骰型查看</summary><div></div></details>
           </section>
           <section class="lr-view" id="lr-ledger" role="tabpanel" aria-labelledby="lr-tab-ledger" tabindex="0" hidden>
             <small id="lr-elapsed"></small><div id="lr-sheet"></div>
@@ -945,8 +987,8 @@ function buildUI() {
             <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>
             <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
           </section>
-          <label class="lr-limit">每楼备骰上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
-          <p class="lr-help" id="lr-limit-help">按需顺取，可一颗不用。修改从新楼或手动重掷起生效。</p>
+                <label class="lr-limit">每楼检定上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
+                <p class="lr-help" id="lr-limit-help">限制一楼可安排几项检定。优势或对抗一项可用多颗骰，实际用量见「骰子统计」。修改从新楼或手动重掷起生效。</p>
 
           <details class="lr-drawer" id="lr-connection"><summary>独立裁判</summary>
             <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>

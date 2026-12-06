@@ -132,7 +132,11 @@
 #lr-settings-dialog #larre-root .lr-settings { border: 0; }
 #lr-settings-dialog #larre-root .lr-settings > summary { font-size: 12px; color: #503d50; }
 #lr-settings-dialog :focus-visible { outline: 2px solid #64345e; outline-offset: -2px; }
-#larre-root .lr-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
+#larre-root .lr-tabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
+#larre-root #lr-dice { line-height:1.8; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#larre-root #lr-dice-summary, #larre-root #lr-dice-types div { white-space:pre-line; }
+#larre-root #lr-dice-summary { padding:9px 12px; border-inline-start:3px solid var(--lr-accent); }
+#larre-root #lr-dice-types summary { cursor:pointer; padding:8px 2px; }
 #larre-root .lr-tabs button {
   min-width: 0; min-height: 44px; padding: 5px 2px; margin: 0; border: 0; border-radius: 0;
   border-bottom: 2px solid transparent; color: inherit; background: transparent; font: inherit; cursor: pointer;
@@ -218,7 +222,7 @@
   #lr-settings-dialog #lr-dialog-title small { margin-top:3px; }
   #lr-settings-dialog .lr-banner button { width:44px; height:44px; }
   #lr-settings-dialog #larre-root .lr-content { padding:0 14px 14px; font-size:16px; line-height:1.65; }
-  #larre-root .lr-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 8px; padding:4px 0; }
+  #larre-root .lr-tabs { grid-template-columns:repeat(auto-fit,minmax(min(100%,5.7em),1fr)); gap:2px 6px; padding:4px 0; }
   #larre-root .lr-tabs button { min-height:44px; padding:6px; }
   #larre-root .lr-tabs button[aria-selected="true"] { background:#ffffff38; border-radius:6px 6px 0 0; }
   #larre-root :is(.lr-view,.lr-log-list), #larre-root :is(#lr-home,#lr-last,#lr-sheet) { max-height:none; overflow:visible; }

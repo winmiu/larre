@@ -96,7 +96,7 @@ function instructions(scope,recent) {
  const labels=pages.filter(([id])=>scope.ids.includes(id)).map(([id,label])=>id+'='+label);
  const summary=[contestRule(scope.house), refereeNote(scope.house)];
  if (scope.house.difficulty) summary.push('普通行动 check 的 dc 填原始难度。本机将它加上 '+scope.house.difficulty+'，限制在1到80。计算 expected 和描写后果用调整后难度；save 豁免沿用原难度。');
- const intro=summary.filter(Boolean).join('\n')+'\n本局只处理已勾选栏目：'+labels.join('、')+'。每项checks填写page为对应栏目英文ID，module为下面启用的规则ID。';
+ const intro=summary.filter(Boolean).join('\n')+'\n本局只处理已勾选栏目：'+labels.join('、')+'。每项checks填写page为对应栏目英文ID，module为下面启用的规则ID。文字状态用note，set/add的数值只写数字。普通检定总值=选中的d20+向下取整((属性−10)/2)+熟练加值+临场修正。没有修正填0，未知属性用10，难度dc填写数字。';
  if(scope.all)return [intro,FORMAT,...scope.rules.map(r=>r.id+' / '+r.fields.join('、')+'。'+r.rule),relevantRules(scope.rules,recent),sceneGuide(scope.rules,recent)].join('\n');
  const kinds=['check','save','opposed','table'];
  if(scope.ids.includes('world'))kinds.push('event');
@@ -166,7 +166,7 @@ export function prepareInline(ctx,turn,profile,random){
 }
 export function settleInline(turn,frame,record){
  const plan=JSON.parse(record);
- if(!Array.isArray(plan?.checks)||!Array.isArray(plan.expected)||plan.expected.length!==plan.checks.length)throw Error('检定和所报结果未逐项对应');
+ if(!Array.isArray(plan?.checks))throw Error('隐藏记录缺少检定列表 checks');
  const offsets=new Map();
  const rollDie=sides=>{
   const i=offsets.get(sides)??0,face=turn.campaignDice[sides]?.[i];
@@ -174,12 +174,25 @@ export function settleInline(turn,frame,record){
   offsets.set(sides,i+1);
   return face;
  };
- const outcome=settle(plan,{state:frame.state,scope:frame.scope,readOnly:frame.owned,limit:frame.limit,pools:turn,rollDie});
- for(let i=0;i<plan.expected.length;i++){
-  const roll=outcome.rolls[i], actual=roll.skipped?null:['event','table'].includes(roll.kind)?roll.detail:roll.success;
-  if(!roll.outOfScope && plan.expected[i]!==actual)throw Error('第'+(i+1)+'项与本机骰序核对不符');
+ let checked,checkedRolls;
+ const onChecks=(counts,rolls)=>{checked=counts;checkedRolls=rolls;};
+ try {
+  const outcome=settle(plan,{state:frame.state,scope:frame.scope,readOnly:frame.owned,limit:frame.limit,pools:turn,rollDie,onChecks});
+  onChecks(outcome.counts,outcome.rolls);
+  const expected=plan.expected===undefined && !plan.checks.length ? [] : plan.expected;
+  if(!Array.isArray(expected)||expected.length!==plan.checks.length)throw Error('检定和所报结果 expected 未逐项对应');
+  const aliases={'成功':true,'失败':false,'true':true,'false':false,'未触发':null,'null':null};
+  for(let i=0;i<expected.length;i++){
+   const roll=outcome.rolls[i], actual=roll.skipped?null:['event','table'].includes(roll.kind)?roll.detail:roll.success;
+   const reported=expected[i];
+   const result=typeof actual!=='string' && typeof reported==='string' && Object.hasOwn(aliases,reported.trim())?aliases[reported.trim()]:reported;
+   if(!roll.outOfScope && result!==actual)throw Error('第'+(i+1)+'项「'+roll.name+'」与本机骰序核对不符，本机为'+(actual===true?'成功':actual===false?'失败':actual??'未触发'));
+  }
+  return campaignReceipt(turn,frame.state,frame.text,outcome,frame.scope);
+ } catch(error) {
+  if(checked){error.checked=checked;error.checkedRolls=checkedRolls.filter(r=>!r.skipped);}
+  throw error;
  }
- return campaignReceipt(turn,frame.state,frame.text,outcome,frame.scope);
 }
 export function narration(c){
  return '【larre · 本楼已结算】\n'+describeTurn(c)+'\n经过 '+c.seconds+' 秒。依据当前角色卡继续叙事，落实实际发生的结果，NPC只知道他们可以知道的事；保留原卡正文格式、通讯及变量更新。骰点与账本仅显示在扩展面板。';

@@ -2,10 +2,11 @@ import {bindHouseRules} from './house-rules.js';
 import { RULES } from './rpg-rules.js';
 import { currentState, describeTurn, playerIndex, stateBefore } from './rpg-engine.js';
 import { stringHash } from './reply-audit.js';
-import { briefVerdict, floorDice } from './scene-check.js';
+import { auditText, briefVerdict, floorDice } from './scene-check.js';
 import {pages,selectedPages,fieldPage} from './rpg-sheets.js';
 import {campaignScope} from './rpg-scope.js';
 import {dossierFor, queueDossier, withDossier} from './rpg-dossier.js';
+import {classicCounts, reportText, reportPoolText, rollCounts} from './dice-report.js';
 
 function bindTabs(root, showLog) {
     const tabs = [...root.querySelectorAll('[role="tab"]')];
@@ -47,6 +48,37 @@ function rollCard(roll) {
     result.append(number, verdict);
     card.append(title, result, formula);
     return card;
+}
+
+export function floorReport(context, floor, mode, scope, generating) {
+    if (!floor) return null;
+    const reply=context.chat.at(-1);
+    const text=stringHash(String(context.chat[playerIndex(context)]?.mes??''));
+    const body=reply && !reply.is_user ? stringHash(String(reply.mes??'')) : null;
+    const base=mode==='plus'?stateBefore(context).head:null;
+    const fits=r=>r?.token===floor.token && r.text===text &&
+        (mode==='classic' || (scope.matches(r) && r.base===base));
+    const run=floor.diceReports?.[mode];
+    const active=fits(run);
+    if (generating && active && !run.body) return run;
+    const swipe=reply?.swipe_info?.[reply.swipe_id??0];
+    const saved=swipe?.extra?.larreDiceReports?.[mode] ?? reply?.extra?.larreDiceReports?.[mode];
+    if (body && fits(saved) && saved.body===body) return saved;
+    if (active && (!body || !run.body || run.body===body)) return run;
+    if (mode==='classic') {
+        const audit=(swipe?.extra??reply?.extra)?.larreDiceAudit;
+        if (body && audit?.body===body && floor.verdict && audit.text===auditText(floor.verdict)) return {counts:classicCounts(floor.verdict)};
+        return null;
+    }
+    const issue=floor.campaignIssue;
+    if (body && issue?.body===body && issue.text===text && issue.base===base && scope.matches(issue)) return {reason:issue.reason};
+    const campaign=floor.campaign;
+    const receipt=(swipe?.extra??reply?.extra)?.larreCampaignReceipt;
+    if(campaign && campaign.text===text && campaign.base===base && scope.matches(campaign) &&
+        (!body || (receipt?.body===body && receipt.id===campaign.id))) {
+        return {counts:campaign.counts??{...rollCounts(campaign.rolls,{}),used:null}};
+    }
+    return null;
 }
 
 export function bindDossier(root, {ctx, profile, save, changed, enabled, busy}) {
@@ -97,6 +129,7 @@ export function setupCampaignPanel(root, handlers) {
     const last = root.querySelector('#lr-last');
     const sheet = root.querySelector('#lr-sheet');
     const elapsed = root.querySelector('#lr-elapsed');
+    const dice = root.querySelector('#lr-dice-summary'), diceTypes=root.querySelector('#lr-dice-types');
     bindTabs(root, showLog);
     const options=root.querySelector('#lr-page-options');
     for(const [id,title] of pages){
@@ -150,10 +183,16 @@ export function setupCampaignPanel(root, handlers) {
         elapsed.textContent = '';
         if (!p) {
             refreshTerminal();
-            sheet.textContent = last.textContent = '打开一个聊天后即可查看。';
+            dice.textContent = sheet.textContent = last.textContent = '打开一个聊天后即可查看。';
+            diceTypes.hidden=true;
             return;
         }
         const floor = turn();
+        const report=floorReport(ctx(),floor,mode.value,campaignScope(p),locked);
+        dice.textContent=reportText(report);
+        const breakdown=reportPoolText(report);
+        diceTypes.querySelector('div').textContent=breakdown;
+        diceTypes.hidden=!breakdown;
         if (controls.hidden) {
             refreshTerminal();
             last.textContent = Array.isArray(floor?.verdict) && floor.verdict.length
@@ -177,7 +216,12 @@ export function setupCampaignPanel(root, handlers) {
         elapsed.textContent = selected.includes('world') ? '已过剧情时间 ' + state.seconds + ' 秒' : '';
         const campaign = floor?.campaign;
         const player = context.chat[playerIndex(context)];
-        if (!campaign || !scope.matches(campaign) || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {
+        if(report?.reason) {
+            outcomes.replaceChildren(...(report.rolls??[]).map(rollCard));
+            last.textContent='本楼未记账 · '+report.reason+'。用骰情况见「骰子统计」。';
+            return;
+        }
+        if (!campaign || !report || !scope.matches(campaign) || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {
             const issue = floor?.campaignIssue, reply = context.chat.at(-1);
             last.textContent = issue && scope.matches(issue) && !reply?.is_user && issue.body === stringHash(String(reply?.mes ?? '')) &&
                 issue.text === stringHash(String(player?.mes ?? '')) && issue.base === stateBefore(context).head

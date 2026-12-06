@@ -1,3 +1,5 @@
+import {gameNumber} from './dice-report.js';
+
 export const dossierKey = 'larrePlayerDossier';
 export const attributes = ['力量','敏捷','耐力','感知','智力','意志','魅力','威慑','操纵','抵抗'];
 
@@ -89,14 +91,15 @@ export function confirmDossier(ctx, profile, request, data, scope, known = {}) {
     if (!data?.attributes || Array.isArray(data.attributes)) throw Error('缺少玩家建档属性');
     const scores = {};
     for (const name of attributes) {
-        const value = known[name] ?? data.attributes[name];
+        const value = gameNumber(known[name] ?? data.attributes[name]);
         if (!Number.isInteger(value) || value < 1 || value > 100) throw Error('建档属性无效：'+name);
         scores[name] = value;
     }
     const skills = [];
     if (scope.allowsField('技能') && data.skills != null) {
         if (typeof data.skills !== 'object' || Array.isArray(data.skills)) throw Error('建档技能格式无效');
-        for (const [name,value] of Object.entries(data.skills)) {
+        for (const [name,raw] of Object.entries(data.skills)) {
+            const value=gameNumber(raw);
             if (!name.trim() || name.length > 64 || /[<>\u0000-\u001f]/.test(name) ||
                 ![0,2,4,6,8].includes(value) || skills.length >= 8) throw Error('建档技能无效');
             skills.push([name.trim(),value]);
