@@ -130,7 +130,9 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   else if(kind==='reliability'){dc=whole(before(who,'耐久',c.item)?.value??c.dc,0,100);total=raw;success=raw<=dc;detail=success?'可用':'故障';}
   else {
    dc=kind==='opposed'?rollDie(20)+whole(c.opponentMod,-20,40,0):whole(c.dc,1,80);
-   success=raw===20 || (raw!==1 && (kind==='opposed'?total>dc:total>=dc));
+   if (kind==='check') dc=bounded(dc+(scope?.house?.difficulty ?? 0),1,80);
+   const passed=kind==='opposed' && !scope?.house?.actorWinsTies ? total>dc : total>=dc;
+   success=raw===20 || (raw!==1 && passed);
   }
   rolls.push({name,who,basis,kind,faces,dice,total,dc,success,detail,mode});
  }

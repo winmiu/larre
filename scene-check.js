@@ -1,3 +1,4 @@
+import {houseRules} from './house-rules.js';
 import { COMBAT_PROFILES, DIFFICULTY, actionOdds, combatOdds } from './engine.js';
 
 const RELATIVE = { '明显劣势':15, '劣势':35, '相当':50, '优势':65, '明显优势':85 };
@@ -35,7 +36,7 @@ export function briefVerdict(line) {
 }
 
 const difficulties = Object.fromEntries(Object.entries(DIFFICULTY).map(([key,d]) => [d.name,{key,value:d.base}]));
-const modifiers = {'不利':-15,'中性':0,'有利':15};
+const modifierSigns = {'不利':-1,'中性':0,'有利':1};
 const ordinals = '一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十'.split(' ');
 
 export class RecordIssue extends Error {}
@@ -70,13 +71,13 @@ function verifyReported(raw, die, chance, ordinal, local) {
     if (reportedSuccess !== (die <= chance)) throw new RecordIssue('成败不符，记录写了' + quoted(outcome) + '。' + calc);
 }
 
-export function checkVerdict(fields, die, resolveLocally, ordinal) {
+export function checkVerdict(fields, die, resolveLocally, ordinal, settings) {
     const combat = fields[0] === '战', required = combat ? 7 : 5;
     const shape = combat ? '战|世界|强弱|临场|敌人数|成败|目标或依据' : '行|难度|临场|成败|目标或依据';
     if (fields.length !== required && fields.length !== required-1) throw new RecordIssue('需要 ' + required + ' 栏，收到 ' + fields.length + ' 栏。格式为 ' + shape + '。');
     const base = namedValue(fields[combat?2:1], combat ? RELATIVE : difficulties, combat ? '相对强弱' : '行动难度');
-    const state = namedValue(fields[combat?3:2], modifiers,'临场修正');
-    const modifier = modifiers[state];
+    const state = namedValue(fields[combat?3:2], modifierSigns,'临场修正');
+    const modifier = modifierSigns[state] * houseRules(settings).situational;
     let chance, conditions;
     if (combat) {
         const world = Object.keys(WORLDS).find(key => WORLDS[key] === fields[1]);
@@ -94,8 +95,9 @@ export function checkVerdict(fields, die, resolveLocally, ordinal) {
     return (combat ? '交锋' : '行动') + ' · ' + fields[required-1] + '。' + conditions + '，' + state + '（' + (modifier > 0 ? '+' : '') + modifier + '）。' + compareRoll(die,chance);
 }
 
-export function checkInstructions(dice) {
+export function checkInstructions(dice, settings) {
+    const {situational} = houseRules(settings);
     const entries = Object.values(DIFFICULTY);
     return 'd100=' + dice + '。行：' + entries.map(d=>d.name).join('/') + '基值' + entries.map(d=>d.base).join('/') +
-        '。战：明显劣势/劣势/相当/优势/明显优势=15/35/50/65/85；每多一敌按现实/一般/严格阶位扣17/13/19，最多扣75；敌3/5/10/50人起封顶40/22/7/1。临场不利/中性/有利加-15/0/15（先加再封顶），限1～99，客观不可能为0。骰≤阈值成。';
+        '。战：明显劣势/劣势/相当/优势/明显优势=15/35/50/65/85；每多一敌按现实/一般/严格阶位扣17/13/19，最多扣75；敌3/5/10/50人起封顶40/22/7/1。临场不利/中性/有利加' + (-situational) + '/0/' + situational + '（先加再封顶），限1～99，客观不可能为0。骰≤阈值成。';
 }

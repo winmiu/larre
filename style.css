@@ -193,3 +193,58 @@
 #larre-root #lr-dossier { margin:4px 0 10px; }
 #larre-root #lr-dossier label { display:block; font-size:.9em; }
 #larre-root #lr-dossier textarea { display:block; box-sizing:border-box; width:100%; margin:5px 0 8px; padding:7px 9px; color:inherit; font:inherit; background:transparent; border:1px solid var(--lr-line); border-radius:7px; resize:vertical; }
+
+#larre-root #lr-house-rules fieldset {
+  min-inline-size:0; margin:4px 0 8px; padding:0; border:0;
+}
+#larre-root #lr-house-rules legend { padding:0; font-weight:600; }
+#larre-root #lr-house-rules label { display:grid; gap:4px; margin-top:12px; }
+#larre-root #lr-house-rules :is(select,textarea,input) {
+  box-sizing:border-box; width:100%; min-width:0; margin:0; padding:6px 8px;
+  color:inherit; background:#ffffff35; border:1px solid var(--lr-line); border-radius:6px; font:inherit;
+}
+#larre-root #lr-house-rules input { height:auto; }
+#larre-root #lr-house-rules textarea { resize:vertical; }
+#larre-root #lr-house-rules small { display:block; margin:3px 0; }
+#larre-root .lr-rule-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+
+@media (max-width:600px), (pointer:coarse) and (max-height:500px) {
+  #lr-settings-dialog {
+    width:min(520px, calc(100% - 16px)); max-width:calc(100% - 16px);
+    max-height:calc(100vh - 20px); max-height:calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  #lr-settings-dialog .lr-banner { aspect-ratio:auto; min-height:85px; gap:3px; padding:9px 12px 7px 16px; }
+  #lr-settings-dialog #lr-dialog-title { font-size:32px; }
+  #lr-settings-dialog #lr-dialog-title small { margin-top:3px; }
+  #lr-settings-dialog .lr-banner button { width:44px; height:44px; }
+  #lr-settings-dialog #larre-root .lr-content { padding:0 14px 14px; font-size:16px; line-height:1.65; }
+  #larre-root .lr-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 8px; padding:4px 0; }
+  #larre-root .lr-tabs button { min-height:44px; padding:6px; }
+  #larre-root .lr-tabs button[aria-selected="true"] { background:#ffffff38; border-radius:6px 6px 0 0; }
+  #larre-root :is(.lr-view,.lr-log-list), #larre-root :is(#lr-home,#lr-last,#lr-sheet) { max-height:none; overflow:visible; }
+  #larre-root :is(.lr-help,.lr-sub,.lr-log-run,.lr-log-status,.lr-terminal-tools,.lr-roll small,.lr-foot small),
+  #larre-root :is(fieldset small,#lr-dossier label,.lr-table-scroll table) { font-size:14px; line-height:1.65; }
+  #larre-root .lr-app-detail p { line-height:1.75; margin:8px 0; }
+  #larre-root .lr-app-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0; }
+  #larre-root .lr-app-grid button { grid-template-columns:28px 1fr; align-items:center; gap:8px; min-height:50px; padding:7px 9px; justify-items:start; text-align:start; border-radius:8px; background:#ffffff30; }
+  #lr-settings-dialog #larre-root .lr-settings > summary { font-size:16px; }
+  #larre-root :is(.lr-drawer,.lr-sheet-group,.lr-list) > summary { min-height:44px; padding-block:9px; }
+  #larre-root :is(#lr-page-options,#lr-rules) { gap:4px 10px; }
+  #larre-root :is(#lr-page-options,#lr-rules) label { min-height:44px; }
+  #larre-root .lr-btn { min-height:44px; min-width:44px; font-size:15px; }
+  #larre-root :is(.lr-sheet-search,select,textarea,input:not([type="checkbox"])),
+  #larre-root #lr-house-rules :is(input,select,textarea) { min-height:44px; font-size:16px; }
+  #larre-root .lr-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; }
+  #larre-root .lr-rowcontrols { grid-column:2; justify-content:start; padding:0; flex-wrap:wrap; }
+  #larre-root .lr-itemnote, #larre-root .lr-percent { font-size:14px; }
+  #larre-root .lr-record-table { overflow:visible; }
+  #larre-root .lr-record-table table { display:block; }
+  #larre-root .lr-record-table caption { display:block; text-align:start; padding:4px 0; }
+  #larre-root .lr-record-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  #larre-root .lr-record-table tbody { display:grid; gap:8px; }
+  #larre-root .lr-record-table tr { display:block; padding:6px 10px; border:1px solid var(--lr-line); border-radius:8px; background:#ffffff2b; }
+  #larre-root .lr-record-table td { display:grid; grid-template-columns:minmax(4em,30%) minmax(0,1fr); gap:8px; padding:4px 0; border:0; font-size:15px; overflow-wrap:anywhere; }
+  #larre-root .lr-record-table td::before { content:attr(data-label); font-weight:600; color:#614d60; }
+  #larre-root .lr-wide-table { max-width:100%; overflow-x:auto; }
+  #larre-root .lr-wide-table :is(th,td) { min-width:7em; max-width:18em; padding:8px; overflow-wrap:anywhere; }
+}

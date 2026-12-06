@@ -1,3 +1,4 @@
+import {houseRules} from './house-rules.js';
 import {enabledRules} from './rpg-rules.js';
 import {fieldPage, pages, selectedPages} from './rpg-sheets.js';
 
@@ -6,7 +7,7 @@ const operations = {
     events:'world', reactions:'party'
 };
 const sharedFields = new Set(['计时','驻留']);
-export function campaignScope(profile) {
+export function campaignScope(profile, floorRules) {
     const ids = selectedPages(profile), all = ids.length === pages.length;
     const rules = enabledRules(profile?.rpgFlags).map(rule=>({
         ...rule, fields:rule.fields.filter(field=>ids.includes(fieldPage(field)))
@@ -15,7 +16,7 @@ export function campaignScope(profile) {
     const allowsField = field => fields.has(field) || (ids.includes('world') && sharedFields.has(field));
     const key = JSON.stringify([ids,rules.map(rule=>rule.id)]);
     return {
-        ids, all, rules, key, allowsField,
+        ids, all, rules, key, allowsField, house:houseRules(floorRules),
         matches:receipt=>receipt?.scope === key || (all && receipt && !receipt.scope),
         allowsOp:op=>ids.includes(operations[op]),
         state(state) {

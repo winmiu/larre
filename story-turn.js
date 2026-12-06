@@ -1,3 +1,4 @@
+import {houseRules, refereeNote} from './house-rules.js';
 import { auditText, briefVerdict, checkInstructions, checkVerdict, floorDice, quoted, RecordIssue } from './scene-check.js';
 
 const floorOutcomeRule = '逐项目标成功须达成，失败不得变相达成，同楼不得抵消；续写沿用，挽回等下条玩家消息。篇幅、文风、格式与其余剧情依主预设，正文隐藏检定。';
@@ -39,6 +40,8 @@ export function judgePrompt(turn, omittedNotes) {
         '有前提时在行首写 ?1成: 或 ?1败:（1指所列第1个行/战），条件未满足不耗骰。',
         '难度=很容易/容易/一般/困难/极难/客观不可能；世界=现实/一般/严格阶位；强弱=明显劣势/劣势/相当/优势/明显优势；临场=不利/中性/有利。目标与依据各一短语。',
     ];
+    const rules = houseRules(turn.houseRules);
+    if (rules.note) lines.push(refereeNote(rules));
     if (turn.events.items.length) lines.push('转场看时地未完事务：事|调整|*|事实 ' + describe(turn.events, omittedNotes, true));
     if (turn.reactions.items.length) lines.push('NPC未决看动机代价：人|调整|*|事实 ' + describe(turn.reactions, omittedNotes, true));
     if (turn.events.items.length || turn.reactions.items.length) lines.push('事/人不占骰；调整填0或空格分隔的+/-/!编号（加倍/减半/排除）。');
@@ -52,8 +55,10 @@ export function storyPrompt(turn, omittedNotes) {
         return verdict + '（点数/阈值）本楼不补判。' + floorOutcomeRule;
     }
     const lines = [
-        '【larre】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn)),
+        '【larre】动笔前完成本楼判定，再按主预设写正文。' + sceneRules, checkInstructions(floorDice(turn),turn.houseRules),
     ];
+    const rules = houseRules(turn.houseRules);
+    if (rules.note) lines.push(refereeNote(rules));
     if (turn.events.items.length) lines.push('事：自然转场按时地、未完事务。' + describe(turn.events, omittedNotes, false));
     if (turn.reactions.items.length) lines.push('人：未决NPC选择按动机、关系和代价。' + describe(turn.reactions, omittedNotes, false));
     if (turn.events.items.length || turn.reactions.items.length) {
@@ -144,7 +149,7 @@ export function inspectVerdict(turn, record, local = false) {
                     fields[count-1] = fields[count-1].replace(/[。.!！]+$/u,'').trim();
                     if (fields[count-1]) validFact(fields[count-1]);
                 }
-                const summary = checkVerdict(fields,dice[cursor],local,cursor+1);
+                const summary = checkVerdict(fields,dice[cursor],local,cursor+1,turn.houseRules);
                 cursor++;
                 summaries.push(summary);
                 if (local) planned.push(summary.endsWith('，成功。') ? '成' : '败');

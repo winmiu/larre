@@ -19,13 +19,24 @@ function control(text, click, cls) {
 function table(headers, rows, source) {
     const outer = node('div',null,'lr-table-scroll');
     const t = node('table');
+    const compact = headers.length <= 6 && rows.every(row=>row.length <= headers.length);
+    outer.classList.add(compact ? 'lr-record-table' : 'lr-wide-table');
+    if (!compact) {
+        outer.tabIndex = 0;
+        outer.setAttribute('role','region');
+        outer.setAttribute('aria-label',(source || '资料表')+'，可左右滚动');
+    }
     if (source) t.createCaption().textContent=source;
     const head = t.createTHead().insertRow();
     for (const name of headers) { const th = node('th',name); th.scope = 'col'; head.append(th); }
     const body = t.createTBody();
     for (const row of rows) {
         const tr = body.insertRow();
-        for (const cell of row) tr.insertCell().textContent = String(cell ?? '');
+        row.forEach((value,index)=>{
+            const cell = tr.insertCell();
+            cell.textContent = String(value ?? '');
+            if (compact) cell.dataset.label = headers[index] || '第'+(index+1)+'列';
+        });
     }
     outer.append(t);
     return outer;

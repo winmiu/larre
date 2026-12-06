@@ -1,3 +1,4 @@
+import {contestRule, refereeNote} from './house-rules.js';
 import {allowedDice} from './rpg-rules.js';
 import {campaignScope} from './rpg-scope.js';
 import {fieldPage, pages} from './rpg-sheets.js';
@@ -93,7 +94,9 @@ const pageHints = {
 };
 function instructions(scope,recent) {
  const labels=pages.filter(([id])=>scope.ids.includes(id)).map(([id,label])=>id+'='+label);
- const intro='本局只处理已勾选栏目：'+labels.join('、')+'。每项checks填写page为对应栏目英文ID，module为下面启用的规则ID。';
+ const summary=[contestRule(scope.house), refereeNote(scope.house)];
+ if (scope.house.difficulty) summary.push('普通行动 check 的 dc 填原始难度。本机将它加上 '+scope.house.difficulty+'，限制在1到80。计算 expected 和描写后果用调整后难度；save 豁免沿用原难度。');
+ const intro=summary.filter(Boolean).join('\n')+'\n本局只处理已勾选栏目：'+labels.join('、')+'。每项checks填写page为对应栏目英文ID，module为下面启用的规则ID。';
  if(scope.all)return [intro,FORMAT,...scope.rules.map(r=>r.id+' / '+r.fields.join('、')+'。'+r.rule),relevantRules(scope.rules,recent),sceneGuide(scope.rules,recent)].join('\n');
  const kinds=['check','save','opposed','table'];
  if(scope.ids.includes('world'))kinds.push('event');
@@ -110,7 +113,7 @@ function promptMeters(facts,scope) {
  return {原卡字段:facts.owned.filter(relevant),原卡只读数值:Object.fromEntries(Object.entries(facts.meters).filter(([key])=>relevant(key.split('/').at(-1))))};
 }
 export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signal,random,log) {
- const scope=campaignScope(profile),state=scope.state(withDossier(stateBefore(ctx),dossierFor(ctx,profile))), index=playerIndex(ctx);
+ const scope=campaignScope(profile,turn.houseRules),state=scope.state(withDossier(stateBefore(ctx),dossierFor(ctx,profile))), index=playerIndex(ctx);
  const text=stringHash(String(ctx.chat[index]?.mes??''));
  if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return turn.campaign;
  const facts=await sceneFacts(ctx,type,maxContext,log);
@@ -131,7 +134,7 @@ function campaignReceipt(turn,state,text,outcome,scope){
  return {...visible,id:stringHash(JSON.stringify([turn.token,state.head,text,scope.key,visible])),base:state.head,text,scope:scope.key};
 }
 export function prepareInline(ctx,turn,profile,random){
- const scope=campaignScope(profile), dossier=dossierFor(ctx,profile);
+ const scope=campaignScope(profile,turn.houseRules), dossier=dossierFor(ctx,profile);
  const state=scope.state(withDossier(stateBefore(ctx),dossier)), index=playerIndex(ctx), text=stringHash(String(ctx.chat[index]?.mes??''));
  if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign))return {campaign:turn.campaign};
  const enrollment=dossier?.status==='pending' && scope.allowsField('属性') ? dossier : null;
@@ -152,7 +155,7 @@ export function prepareInline(ctx,turn,profile,random){
  for(const k of ['events','reactions'])if(scope.allowsOp(k))data[k]={候选:turn[k].items.map(r=>[r.code,r.name,r.note]),排序:turn[k].order};
  const prompt=[
   '【larre · 随主楼结算】使用本次主回复完成跑团。沿用本卡原有正文、状态栏和变量格式；在末尾另附一条隐藏记录。',
-  '按剧情确定目标、难度与技能，逐项使用下列本机骰序。每种骰型从左到右独立取用，跳过的项不耗骰，优势取高、劣势取低，对抗再取一颗d20给对方。d20自然20成功、自然1失败，其余以总值≥难度为成功，对抗时须大于对方。按结果写本楼的后果。',
+  '按剧情确定目标、难度与技能，逐项使用下列本机骰序。每种骰型从左到右独立取用，跳过的项不耗骰，优势取高、劣势取低，对抗再取一颗d20给对方。d20自然20成功、自然1失败，普通行动和豁免以总值≥最终难度为成功；对抗按本局平手规则。按结果写本楼的后果。',
   '在checks对应的expected数组逐项填true成功、false失败、null未触发。随机表填命中的候选文字。'+(scope.ids.includes('world')?'区域事件填平静/环境事件/实体遭遇/复合事件，程序追加的检定不用填。':'')+(scope.allowsOp('events')||scope.allowsOp('reactions')?'加权候选按调整后的编号取排序中最早者。':''),
   '本楼空记录示例：<!--LR-'+turn.token+' {"seconds":0,"checks":[],"effects":[],"expected":[]} -->。有检定时替换示例内容。正文保留原卡要求的其余内容。',
   instructions(scope,recent),

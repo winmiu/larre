@@ -190,3 +190,14 @@ test('only an explicit matching current-reply receipt recovers an omitted record
     const primary=inspectReply(turn,{...msg,extra:{reasoning:line.replace('=19','=20')}},{body:'故事。',record:math+'|赶到站台'},'normal');
     assert.ok(primary.verdict);assert.match(primary.notes.join(' '),/另附检定说明与它不一致.*骰点不符/);
 });
+
+test('classic house rules adjust actual d100 odds and reach both narration and the independent judge',()=>{
+    const turn={die:72,token:'house',events:storyPool([], 'E',Math.random),reactions:storyPool([], 'N',Math.random),
+        houseRules:{situational:25,note:'熟人之间免检定。'}};
+    for (const prompt of [storyPrompt(turn),judgePrompt(turn)]) assert.match(prompt,/熟人之间免检定/);
+    assert.match(storyPrompt(turn),/加-25\/0\/25/);
+    const record='行|一般|有利|成|看印章';
+    assert.match(confirmVerdict(turn,record).join(''),/阈值 75%/);
+    assert.equal(confirmVerdict({...turn,houseRules:undefined},record),null);
+    assert.equal(confirmVerdict({...turn,houseRules:{situational:0}},record),null);
+});

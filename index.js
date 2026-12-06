@@ -14,6 +14,7 @@ import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-eng
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
+import {houseRules} from './house-rules.js';
 import {campaignScope} from './rpg-scope.js';
 
 const MODULE_KEY = 'larre_winmiu_v1';
@@ -297,6 +298,7 @@ function floorTurn(ctx, cfg, key, reroll = false) {
     const profile = profileFor(cfg, key);
     const migrated = !reroll && migratedCandidates(ctx, cfg, key, profile);
     const turn = migrated || drawTurn(profile, cfg.diceLimit);
+    if (profile.houseRules) turn.houseRules = houseRules(profile.houseRules);
     turn.token = Array.from({length:2}, () => Math.floor(rand01() * 4294967296).toString(16).padStart(8, '0')).join('');
     turn.revision = (Number(previous?.revision) || 0) + 1;
     owner[FLOOR_FIELD] = turn;
@@ -924,6 +926,20 @@ function buildUI() {
           <label class="lr-onbar">本局启用<span class="lr-switch"><input id="lr-enabled" type="checkbox"><span aria-hidden="true"></span></span></label>
           <label class="lr-onbar">显示悬浮球<span class="lr-switch"><input id="lr-show-ball" type="checkbox" checked><span aria-hidden="true"></span></span></label>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
+          <details class="lr-drawer" id="lr-house-rules"><summary>自定义规则</summary>
+            <fieldset><legend>本聊天判定</legend>
+              <label>d100 临场修正幅度（百分点）<input id="lr-situational" type="number" min="0" max="35" step="1" required></label>
+              <small>有利时加，不利时减。默认 15，可填 0 到 35。</small>
+              <label>d20 普通行动难度修正<input id="lr-difficulty" type="number" min="-10" max="10" step="1" required></label>
+              <small>负数更容易，正数更难。默认 0，可填 −10 到 10。</small>
+              <label>d20 对抗平手<select id="lr-tie"><option value="defender">防守方胜</option><option value="actor">行动方胜</option></select></label>
+              <label>给裁判的约定（两种玩法通用）<textarea rows="3" maxlength="600" placeholder="例如：熟人之间的日常请求直接通过，涉及重大利益时再检定。"></textarea></label>
+              <small>文字约定指导 AI 判断场景。上方数值由扩展计算，从下一楼或手动重掷起生效。</small>
+              <div class="lr-rule-actions"><button type="button" class="lr-btn" id="lr-house-save">保存规则</button>
+                <button type="button" class="lr-btn" id="lr-house-reset">恢复默认</button></div>
+              <span role="status"></span>
+            </fieldset>
+          </details>
           <fieldset id="lr-columns"><legend>本局栏目</legend><small>调整勾选会切换到跑团玩法，只显示和生成所选栏目。</small><div id="lr-page-options"></div></fieldset>
           <section id="lr-campaign" hidden>
             <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>

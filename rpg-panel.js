@@ -1,3 +1,4 @@
+import {bindHouseRules} from './house-rules.js';
 import { RULES } from './rpg-rules.js';
 import { currentState, describeTurn, playerIndex, stateBefore } from './rpg-engine.js';
 import { stringHash } from './reply-audit.js';
@@ -88,6 +89,7 @@ export function bindDossier(root, {ctx, profile, save, changed, enabled, busy}) 
 export function setupCampaignPanel(root, handlers) {
     const {ctx, profile, turn, save, changed, busy, showLog, refreshTerminal} = handlers;
     const renderDossier = bindDossier(root,handlers);
+    const renderHouseRules = bindHouseRules(root,handlers);
     const controls = root.querySelector('#lr-campaign');
     const mode = root.querySelector('#lr-mode');
     const rules = root.querySelector('#lr-rules');
@@ -136,6 +138,7 @@ export function setupCampaignPanel(root, handlers) {
         const p = profile();
         const selected=selectedPages(p), locked=busy();
         renderDossier(p,locked);
+        renderHouseRules(p,locked);
         for(const input of options.querySelectorAll('input')){
             input.checked=selected.includes(input.dataset.page);
             input.disabled=!p || locked;

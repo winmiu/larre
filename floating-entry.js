@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.1.8';
+export const releaseLabel = 'larre v0.1.9';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -50,14 +50,16 @@ function movableWindow(dialog, handle) {
         const saved = JSON.parse(localStorage.getItem(key));
         if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
     } catch { /* Use the opening position. */ }
+    const compact = () => innerWidth <= 600 || (innerHeight <= 500 && window.matchMedia?.('(pointer: coarse)')?.matches);
     const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
     function place(x, y) {
         const width = dialog.offsetWidth, height = dialog.offsetHeight;
         if (!width || !height) return;
         // Leave a draggable part of the header on screen, even on small phones.
         const grip = Math.min(width, 120);
-        const left = clamp(x, grip - width, innerWidth - grip);
-        const top = clamp(y, 0, Math.max(0, innerHeight - Math.min(height, 64)));
+        const narrow = compact();
+        const left = narrow ? clamp(x,0,innerWidth-width) : clamp(x, grip - width, innerWidth - grip);
+        const top = clamp(y, 0, Math.max(0, innerHeight - (narrow ? height : Math.min(height,64))));
         dialog.style.left = left + 'px';
         dialog.style.top = top + 'px';
         position = { x:left / innerWidth, y:top / innerHeight };
@@ -89,6 +91,7 @@ function movableWindow(dialog, handle) {
         else return;
         e.preventDefault();
     });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(()=>{ if (compact()) restore(); }).observe(dialog);
     window.addEventListener('resize', restore);
     document.addEventListener('fullscreenchange', restore);
     return restore;

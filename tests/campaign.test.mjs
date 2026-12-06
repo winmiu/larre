@@ -184,3 +184,20 @@ test('pre-judge and home data apply the same page selection',async()=>{
  const card={data:{character_book:{entries:[{name:'仓库表',content:'|物品|数量|\n|---|---|\n|纸张|3|'},{name:'主角状态表',content:'|姓名|称号|\n|---|---|\n|甲|读者|'}]}}};
  assert.deepEqual([...(await currentTables({characters:[card],characterId:0},['profile'])).tables.keys()],['protagonist_status']);
 });
+
+test('campaign uses the floor’s rules for normal difficulty and opposed ties, and keeps existing receipts',()=>{
+ const ctx={chat:[{is_user:true,mes:'检查印章'}]}, profile={rpgPages:['profile']};
+ const turn={token:'cafe',dice:[11,11,11],events:{items:[],order:[]},reactions:{items:[],order:[]},
+     houseRules:{difficulty:-3,actorWinsTies:true,note:'普通对话免检定。'}};
+ const frame=prepareInline(ctx,turn,profile,()=>.5);
+ assert.match(frame.prompt,/普通对话免检定/);assert.match(frame.prompt,/总值相同算行动方成功/);
+ const checks=[check({kind:'check',dc:13}),check({kind:'opposed',opponentMod:0}),check({kind:'save',dc:13})];
+ const result=settleInline(turn,frame,JSON.stringify({checks,effects:[],expected:[true,true,false]}));
+ assert.deepEqual(result.rolls.map(r=>r.dc),[10,11,13]);
+ turn.campaign=result;profile.houseRules={difficulty:7,actorWinsTies:false,note:'新规则'};
+ assert.equal(prepareInline(ctx,turn,profile,Math.random).campaign,result);
+ const old={...turn,campaign:undefined,houseRules:undefined};
+ const oldFrame=prepareInline(ctx,old,profile,()=>.5);
+ assert.doesNotMatch(oldFrame.prompt,/普通对话免检定|新规则/);
+ assert.deepEqual(settleInline(old,oldFrame,JSON.stringify({checks,effects:[],expected:[false,false,false]})).rolls.map(r=>r.dc),[13,11,13]);
+});
