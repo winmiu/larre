@@ -35,7 +35,9 @@ export function briefVerdict(line) {
     return c.kind + '·' + c.goal + ' ' + c.die + '/' + c.chance + ' ' + c.outcome;
 }
 
-const difficulties = Object.fromEntries(Object.entries(DIFFICULTY).map(([key,d]) => [d.name,{key,value:d.base}]));
+function difficulties(odds) {
+    return Object.fromEntries(Object.entries(DIFFICULTY).map(([key,d],i)=>[d.name,{key,value:odds[i]??d.base}]));
+}
 const modifierSigns = {'不利':-1,'中性':0,'有利':1};
 const ordinals = '一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十'.split(' ');
 
@@ -75,9 +77,12 @@ export function checkVerdict(fields, die, resolveLocally, ordinal, settings) {
     const combat = fields[0] === '战', required = combat ? 7 : 5;
     const shape = combat ? '战|世界|强弱|临场|敌人数|成败|目标或依据' : '行|难度|临场|成败|目标或依据';
     if (fields.length !== required && fields.length !== required-1) throw new RecordIssue('需要 ' + required + ' 栏，收到 ' + fields.length + ' 栏。格式为 ' + shape + '。');
-    const base = namedValue(fields[combat?2:1], combat ? RELATIVE : difficulties, combat ? '相对强弱' : '行动难度');
-    const state = namedValue(fields[combat?3:2], modifierSigns,'临场修正');
-    const modifier = modifierSigns[state] * houseRules(settings).situational;
+    const {situational,odds} = houseRules(settings);
+    const levels=difficulties(odds);
+    const base = namedValue(fields[combat?2:1], combat ? RELATIVE : levels, combat ? '相对强弱' : '行动难度');
+    const modifiers = Object.fromEntries(Object.entries(modifierSigns).map(([name,sign])=>[name,sign*situational]));
+    const state = namedValue(fields[combat?3:2].replace(/^临场(?:修正)?[：:]?\s*/,''), modifiers,'临场修正');
+    const modifier = modifiers[state];
     let chance, conditions;
     if (combat) {
         const world = Object.keys(WORLDS).find(key => WORLDS[key] === fields[1]);
@@ -87,7 +92,7 @@ export function checkVerdict(fields, die, resolveLocally, ordinal, settings) {
         chance = combatOdds({relativeBase:RELATIVE[base],modifier,profile:COMBAT_PROFILES[world],opponentCount:Number(count)}).probability;
         conditions = [fields[1],base,'对手 ' + count + ' 人'].join('，');
     } else {
-        chance = actionOdds({difficulty:difficulties[base].key,modifier}).probability;
+        chance = actionOdds({difficulty:levels[base].key,baseChance:levels[base].value,modifier}).probability;
         conditions = base;
     }
     verifyReported(fields[required-2],die,chance,ordinal,resolveLocally);
@@ -96,8 +101,8 @@ export function checkVerdict(fields, die, resolveLocally, ordinal, settings) {
 }
 
 export function checkInstructions(dice, settings) {
-    const {situational} = houseRules(settings);
+    const {situational,odds} = houseRules(settings);
     const entries = Object.values(DIFFICULTY);
-    return 'd100=' + dice + '。行：' + entries.map(d=>d.name).join('/') + '基值' + entries.map(d=>d.base).join('/') +
+    return 'd100=' + dice + '。行：' + entries.map(d=>d.name).join('/') + '基值' + [...odds,0].join('/') +
         '。战：明显劣势/劣势/相当/优势/明显优势=15/35/50/65/85；每多一敌按现实/一般/严格阶位扣17/13/19，最多扣75；敌3/5/10/50人起封顶40/22/7/1。临场不利/中性/有利加' + (-situational) + '/0/' + situational + '（先加再封顶），限1～99，客观不可能为0。骰≤阈值成。';
 }

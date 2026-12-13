@@ -58,10 +58,10 @@ export function combatOdds({ actorLevel = null, opponentLevel = null, opponentCo
     const certainty = knownA && knownB ? '基于给定能力值' : relativeBase !== null ? '基于本次相对优势' : '能力资料不足，临时中立基准（仅供测试）';
     return { probability: cap, knownA, knownB, actorLevel: a, opponentLevel: b, tierGap: diff, opponentCount: group, modifier: mod, certainty };
 }
-export function actionOdds({ difficulty = 'normal', modifier = 0, impossible = false } = {}) {
+export function actionOdds({ difficulty = 'normal', modifier = 0, impossible = false, baseChance } = {}) {
     const key = Object.hasOwn(DIFFICULTY, difficulty) ? difficulty : 'normal';
     const mod = clamp(Number(modifier) || 0, -35, 35);
-    const base = DIFFICULTY[key].base;
+    const base = baseChance ?? DIFFICULTY[key].base;
     const probability = impossible || key === 'impossible' ? 0 : clamp(base + mod, 1, 99);
     return { probability: Math.round(probability), difficulty: key, difficultyName: DIFFICULTY[key].name, modifier: mod };
 }

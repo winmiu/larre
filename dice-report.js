@@ -51,7 +51,8 @@ export function reportText(report) {
     if (partial) lines.push('以下是本机已复算的部分，整楼尚未确认。');
     if (used !== null) {
         const remaining = !partial && injected !== null && supply.source === 'inline';
-        lines.push((partial ? '已复算用骰 ' : '实际用骰 ') + used + ' 颗' + (remaining ? '　未用 ' + (injected-used) + ' 颗' : '') + '。');
+        const local = remaining ? Object.entries(counts.used).reduce((n,[sides,count])=>n+Math.max(0,count-(supply.pool[sides]??0)),0) : 0;
+        lines.push((partial ? '已复算用骰 ' : '实际用骰 ') + used + ' 颗' + (local?'（含本机追加 '+local+' 颗）':'') + (remaining ? '　未用 ' + (injected-used+local) + ' 颗' : '') + '。');
     }
     lines.push('检定成功 ' + counts.success + ' 项　失败 ' + counts.failure + ' 项');
     if (counts.draws || counts.skipped) lines.push('抽表／事件 ' + counts.draws + ' 项　前提未触发 ' + counts.skipped + ' 项');
@@ -60,9 +61,10 @@ export function reportText(report) {
 
 export function reportPoolText(report) {
     if (!report?.supply?.confirmed || report.supply.source !== 'inline') return '';
-    return Object.entries(report.supply.pool).map(([sides,total])=>{
+    return Object.keys({...report.supply.pool,...report.counts?.used}).map(sides=>{
+        const total=report.supply.pool[sides]??0;
         const used=report.counts?.used;
         const n=used?.[sides]??0;
-        return 'd'+sides+'　注入 '+total+(used?'　用 '+n+(report.partial?'':'　余 '+(total-n)):'');
+        return 'd'+sides+'　注入 '+total+(n>total?'　本机追加 '+(n-total):'')+(used?'　用 '+n+(report.partial?'':'　余 '+Math.max(0,total-n)):'');
     }).join('\n');
 }

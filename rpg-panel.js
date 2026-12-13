@@ -1,4 +1,4 @@
-import {bindHouseRules} from './house-rules.js';
+import {bindHouseRules} from './rule-manager.js';
 import { RULES } from './rpg-rules.js';
 import { currentState, describeTurn, playerIndex, stateBefore } from './rpg-engine.js';
 import { stringHash } from './reply-audit.js';
@@ -47,6 +47,11 @@ function rollCard(roll) {
         roll.dc == null ? '' : '难度 ' + roll.dc].filter(Boolean).join('　/　');
     result.append(number, verdict);
     card.append(title, result, formula);
+    if(roll.basis) {
+        const basis=document.createElement('small');
+        basis.textContent=roll.basis;
+        card.append(basis);
+    }
     return card;
 }
 

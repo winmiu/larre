@@ -1,7 +1,8 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
-import { levelInfo, skillRank } from './rpg-rules.js';
+import { enabledRules, levelInfo, skillRank } from './rpg-rules.js';
+import {contestRule, guidance, houseRules} from './house-rules.js';
 import {withDossier} from './rpg-dossier.js';
 
 function node(tag, text, cls) {
@@ -41,7 +42,7 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
-export function setupTerminal(root, getContext, getKey, getPages, getDossier) {
+export function setupTerminal(root, getContext, getKey, getPages, getDossier, getProfile) {
     const home = root.querySelector('#lr-home');
     const grid = node('div',null,'lr-app-grid');
     const detail = node('div',null,'lr-app-detail');
@@ -134,10 +135,21 @@ export function setupTerminal(root, getContext, getKey, getPages, getDossier) {
             if (!count) block.append(node('p','本卡资料或本局结算出现相关记录后会显示在这里。','lr-help'));
             detail.append(block);
         }
-        const entries = guide.filter(([page])=>page===active);
-        const rules = node('details',null,'lr-sheet-group'); rules.append(node('summary','玩法规则'));
-        for (const [,,name,,rule] of entries) { rules.append(node('h4',name),node('p',rule)); }
-        if (entries.length) detail.append(rules);
+        const profile=getProfile?.();
+        const house=houseRules(profile?.houseRules), groups=enabledRules(profile?.rpgFlags);
+        const entries=guide.filter(([page,id])=>page===active && groups.some(group=>group.id===id));
+        const rules = node('details',null,'lr-sheet-group'); rules.append(node('summary','本局判定规则'));
+        rules.append(node('p',house.guidance.general??guidance.general),
+            node('p','d20 难度 '+house.dc.join(' / ')+'，普通行动修正 '+house.difficulty+'。'+contestRule(house)+
+                (house.natural?'自然 20 必成、1 必败。':'自然 1 和 20 也按总值判定。')));
+        for(const id of new Set(entries.map(row=>row[1])))rules.append(node('p',house.guidance[id]??guidance[id]));
+        if(house.note)rules.append(node('p',house.note));
+        rules.append(node('small','在「玩法与设置 → 规则管理」中修改。已掷骰的楼层沿用原规则。','lr-help'));
+        detail.append(rules);
+        const reference=node('details',null,'lr-sheet-group');
+        reference.append(node('summary','原版玩法参考'));
+        for(const [,,name,,rule] of entries)reference.append(node('h4',name),node('p',rule));
+        if(entries.length)detail.append(reference);
         filterRows();
     }
     async function sync(force=false) {

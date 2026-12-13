@@ -10,11 +10,13 @@ import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry, releaseLabel } from './floating-entry.js';
 import {selectedPages} from './rpg-sheets.js';
 import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-host.js';
+import {readPlan} from './rpg-input.js';
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
 import {houseRules} from './house-rules.js';
+import {applyDefaultScheme} from './rule-manager.js';
 import {campaignScope} from './rpg-scope.js';
 import {classicCounts, poolSizes} from './dice-report.js';
 
@@ -186,6 +188,7 @@ function profileFor(cfg, key = chatKey()) {
             reactions: clone(cfg.reactions || rowsFromPreset(BUILT_INS.balanced.reactions)),
             customProfile: cfg.customProfile ? clone(cfg.customProfile) : null,
         };
+        applyDefaultScheme(cfg,cfg.chatProfiles[key]);
     }
     return cfg.chatProfiles[key];
 }
@@ -400,21 +403,23 @@ function receiveInline(ctx, msg, id, pending) {
     }
     try {
         if (!item || !msg.mes.trim()) throw Error('缺少完整的正文或本楼结算记录');
-        if (msg.mes.includes('<!--LR-')) throw Error('本次回复含多条结算记录');
+        if (/<!--\s*LR-/.test(msg.mes)) throw Error('本次回复含多条结算记录');
+        const record = readPlan(item.record,inline.scope,inline.proposal);
         if (inline.enrollment) {
             const profile = profileFor(initSettings(),pending.key);
-            const record = JSON.parse(item.record);
             const dossier = confirmDossier(ctx,profile,inline.enrollment,record.dossier,inline.scope,inline.known);
             inline.state = inline.scope.state(withDossier(inline.state,dossier));
             if (!ctx.chatMetadata) persist();
             log('玩家档案已保存到本聊天。');
         }
-        const receipt = settleInline(turn, inline, item.record);
+        const receipt = settleInline(turn, inline, record, true);
         attachReceipt(msg, receipt);
         turn.campaign = receipt;
         delete turn.campaignIssue;
         pending.report.counts=receipt.counts;
-        log(describeTurn(receipt));
+        if(receipt.rolls.some(r=>!r.skipped))log(record.use===1?'主楼确认沿用预判，本机已复算。':
+            record.expected===undefined?'已按主楼提供的条件和本楼骰序计算。':'主楼所报成败与本机计算一致。');
+        log(describeTurn(receipt),receipt.ledgerIssue?'notice':'info');
     } catch (error) {
         const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
         if (inline.enrollment && dossierFor(ctx,profileFor(initSettings(),pending.key)) === inline.enrollment) {
@@ -445,7 +450,7 @@ function receiveVerdict(id, type) {
         if (attachReceipt(msg,pending.campaign)) {
             saveDiceReport(msg,pending.report);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
-            pending.log('本楼结算已记入当前剧情分支。');
+            pending.log(pending.campaign.ledgerIssue || '本楼结算已记入当前剧情分支。',pending.campaign.ledgerIssue?'notice':'info');
             renderCampaign?.();
         }
         return;
@@ -476,7 +481,7 @@ function receiveVerdict(id, type) {
                 const info = msg.swipe_info?.[i];
                 if (info && i !== msg.swipe_id) {
                     info.extra ??= {};
-                    const alternate = inspectVerdict(pending.turn,swipe.record);
+                    const alternate = inspectVerdict(pending.turn,swipe.record,false,true);
                     saveAudit({mes:swipe.body,extra:info.extra},pending.turn,alternate.verdict,alternate.problem);
                 }
             }
@@ -607,7 +612,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
-        const freshPool=plus?turn.campaignDice:{100:floorDice(turn)};
+        const freshPool=plus?inline?.dice:{100:floorDice(turn)};
         const independent=plus?!!campaign:judged;
         const supply=reused ? (old?.settled ? old.supply : null) : independent ? {source:'judge',confirmed:true,pool:{}} :
             {source:'inline',confirmed:false,pool:poolSizes(freshPool)};
@@ -634,7 +639,11 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         ctx.setExtensionPrompt(PROMPT_KEY, slot, IN_CHAT, EVENT_DEPTH, false, SYSTEM_ROLE,
             () => injectedChat === key && chatKey() === key && isEnabledHere());
         updateRerollButton();
-        if(inline){log(label+' · 随主楼生成，额外模型请求 0 次。');return;}
+        if(inline){
+            log(label+' · 随主楼生成，'+prompt.length+' 字符，额外模型请求 0 次。'+(inline.hints.cue?'已提示留意'+inline.hints.cue+'相关行动。':''));
+            if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
+            return;
+        }
         if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
         const requests = judgeCancelled ? '之前启动的裁判已取消。' : (reused?'沿用本楼已确认裁定。':'') + 'larre 模型请求 ' + (judged ? 1 : 0) + ' 次。';
@@ -968,24 +977,54 @@ function buildUI() {
           <label class="lr-onbar">本局启用<span class="lr-switch"><input id="lr-enabled" type="checkbox"><span aria-hidden="true"></span></span></label>
           <label class="lr-onbar">显示悬浮球<span class="lr-switch"><input id="lr-show-ball" type="checkbox" checked><span aria-hidden="true"></span></span></label>
           <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
-          <details class="lr-drawer" id="lr-house-rules"><summary>自定义规则</summary>
-            <fieldset><legend>本聊天判定</legend>
+          <details class="lr-drawer" id="lr-house-rules"><summary>规则管理</summary>
+            <fieldset><legend>跨卡方案</legend>
+              <label>选择方案<select id="lr-schemes"></select></label>
+              <div class="lr-rule-actions">
+                <button type="button" class="lr-btn" id="lr-scheme-apply">套用到本局</button>
+                <button type="button" class="lr-btn" id="lr-scheme-default">设为新聊天默认</button>
+              </div>
+              <details class="lr-list" id="lr-library"><summary>保存与管理方案</summary>
+                <label>方案名<input id="lr-scheme-name" type="text" maxlength="32" placeholder="例如 轻松日常"></label>
+                <div class="lr-rule-actions">
+                  <button type="button" class="lr-btn" id="lr-scheme-new">另存为方案</button>
+                  <button type="button" class="lr-btn" id="lr-scheme-update">更新所选</button>
+                  <button type="button" class="lr-btn" id="lr-scheme-delete">删除所选</button>
+                </div>
+                <small>保存下方规则和当前事件、反应权重。改名后点「更新所选」可同时更新内容。已套用的聊天保留独立副本。</small>
+              </details>
+              <span role="status" id="lr-scheme-status"></span>
+              <details class="lr-list"><summary>经典 d100</summary>
+              <label>很容易到极难的成功率（%）<input id="lr-odds" type="text" required></label>
+              <small>五档从高到低，填 1 到 99，用空格隔开。客观不可能固定为 0。</small>
               <label>d100 临场修正幅度（百分点）<input id="lr-situational" type="number" min="0" max="35" step="1" required></label>
               <small>有利时加，不利时减。默认 15，可填 0 到 35。</small>
+              </details>
+              <details class="lr-list"><summary>跑团 d20</summary>
+              <label>很容易到极难的基础难度<input id="lr-dc" type="text" required></label>
+              <small>五档从低到高，填 1 到 80，用空格隔开。</small>
               <label>d20 普通行动难度修正<input id="lr-difficulty" type="number" min="-10" max="10" step="1" required></label>
               <small>负数更容易，正数更难。默认 0，可填 −10 到 10。</small>
               <label>d20 对抗平手<select id="lr-tie"><option value="defender">防守方胜</option><option value="actor">行动方胜</option></select></label>
-              <label>给裁判的约定（两种玩法通用）<textarea rows="3" maxlength="600" placeholder="例如：熟人之间的日常请求直接通过，涉及重大利益时再检定。"></textarea></label>
-              <small>文字约定指导 AI 判断场景。上方数值由扩展计算，从下一楼或手动重掷起生效。</small>
+              <label>自然骰面<select id="lr-natural"><option value="auto">20 必成，1 必败</option><option value="total">一律按总值</option></select></label>
+              </details>
+              <details class="lr-list"><summary>通用 RPG 规则</summary>
+                <small>可直接改写内置规则。通用条目每楼生效，分类条目按启用范围和本楼内容选用。留空恢复该条默认值。</small>
+                <label>选择条目<select id="lr-guidance-key"></select></label>
+                <label>判定规则<textarea id="lr-guidance" rows="4" maxlength="240"></textarea></label>
+                <button type="button" class="lr-btn" id="lr-guidance-reset">还原本条</button>
+              </details>
+              <label>本局约定（两种玩法通用）<textarea id="lr-rule-note" rows="2" maxlength="600" placeholder="熟人日常请求免检，涉及重大利益时再判。"></textarea></label>
+              <small>数值由本机计算，文字指导模型。从下一楼或手动重掷起生效。</small>
               <div class="lr-rule-actions"><button type="button" class="lr-btn" id="lr-house-save">保存规则</button>
-                <button type="button" class="lr-btn" id="lr-house-reset">恢复默认</button></div>
-              <span role="status"></span>
+                <button type="button" class="lr-btn" id="lr-house-reset">还原本局规则</button></div>
+              <span role="status" id="lr-rule-status"></span>
             </fieldset>
           </details>
           <fieldset id="lr-columns"><legend>本局栏目</legend><small>调整勾选会切换到跑团玩法，只显示和生成所选栏目。</small><div id="lr-page-options"></div></fieldset>
           <section id="lr-campaign" hidden>
             <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>
-            <details class="lr-drawer"><summary>本局规则</summary><div id="lr-rules"></div></details>
+            <details class="lr-drawer"><summary>跑团模块</summary><div id="lr-rules"></div></details>
           </section>
                 <label class="lr-limit">每楼检定上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
                 <p class="lr-help" id="lr-limit-help">限制一楼可安排几项检定。优势或对抗一项可用多颗骰，实际用量见「骰子统计」。修改从新楼或手动重掷起生效。</p>
@@ -1023,8 +1062,10 @@ function buildUI() {
         persist(); updateScope();
     });
     terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null),
-        ()=>chatKey() ? dossierFor(context(),profileFor(initSettings())) : null);
+        ()=>chatKey() ? dossierFor(context(),profileFor(initSettings())) : null,
+        ()=>chatKey() ? profileFor(initSettings()) : null);
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
+        settings:initSettings,refreshWeights:renderRows,refreshRules:terminal.refresh,
         refreshTerminal:terminal.refresh,
         turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
         save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},enabled:isEnabledHere,busy:floorBusy,showLog:renderRunLog});

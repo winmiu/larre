@@ -56,7 +56,7 @@ const pressureResults = [
  ['暂时失控','慌乱','闪回','无力','僵住','动摇'],
  ['坚韧不屈','无畏决意','专注洞察','昂扬战意','舍己守护','沉着自持']
 ];
-export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={},onChecks}) {
+export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={},onChecks,onResolved}) {
  if(!plan || !Array.isArray(plan.checks) || !Array.isArray(plan.effects) || plan.checks.length>limit || plan.effects.length>36) throw Error('裁判计划格式或检定数量有误');
  const rules=scope?.rules ?? enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
  if(scope){
@@ -85,8 +85,9 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  }
  const checks=[...plan.checks];
  const seconds=gameNumber(plan.seconds??0);
- if(!Number.isFinite(seconds)||seconds<0||seconds>31536000) throw Error('经过时间无效');
+ const badTime=!Number.isFinite(seconds)||seconds<0||seconds>31536000;
  if(plan.exploration && groups.has('encounter')){
+  if(badTime)throw Error('探索所需的经过时间 seconds 应在 0～31536000 秒之间');
   const {area,risk,stealth=0}=plan.exploration;
   const place=word(area), level=Number(risk);
   if(!Number.isFinite(level)||level<0||level>5)throw Error('区域风险超出范围');
@@ -146,12 +147,14 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    dc=kind==='opposed'?takeDie(20)+whole(c.opponentMod,-20,40,at+' 对手修正 opponentMod',0):whole(difficulty,1,80,at+' 难度 dc');
    if (kind==='check') dc=bounded(dc+(scope?.house?.difficulty ?? 0),1,80);
    const passed=kind==='opposed' && !scope?.house?.actorWinsTies ? total>dc : total>=dc;
-   success=raw===20 || (raw!==1 && passed);
+   success=scope?.house?.natural===false ? passed : raw===20 || (raw!==1 && passed);
   }
   rolls.push({name,who,basis,kind,faces,dice,total,dc,success,detail,mode});
   onChecks?.(rollCounts(rolls,used),rolls.slice());
  }
  if(rolls.length)onChecks?.(rollCounts(rolls,used),rolls.slice());
+ onResolved?.(rollCounts(rolls,used),rolls.slice());
+ if(badTime)throw Error('经过时间 seconds 应在 0～31536000 秒之间');
  for(const [index,e] of plan.effects.entries()){
   const at='第'+(index+1)+'条账本变更';
   if(!e || typeof e!=='object')throw Error(at+' 格式有误');
@@ -258,8 +261,10 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10};
 }
 export function describeTurn(r) {
- const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+'] → '+q.total+(q.dc!=null?' / '+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
- return [...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+c.value+'（'+c.reason+'）'),...r.notes].join('\n')||'日常叙事，本楼无需检定。';
+ const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+'] → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
+ const lines=[...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+c.value+'（'+c.reason+'）'),...r.notes];
+ if(!rows.length && r.seconds) lines.push('剧情经过 '+r.seconds+' 秒。');
+ return lines.join('\n') || '本楼没有检定记录。';
 }
 export function attachReceipt(msg,turn) {
  if(!msg?.mes?.trim())return false;

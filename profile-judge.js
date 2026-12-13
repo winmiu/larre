@@ -51,7 +51,7 @@ export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log) {
     const record = await requestJudgeText(ctx,cfg,messages,signal,maxTokens);
     if (!record || /^<think\b/i.test(record)) throw new JudgeConfigError('接口已返回，但没有最终裁定文本');
     const fence = /^`{3}[^\r\n`]*\r?\n([\s\S]*?)\r?\n`{3}$/.exec(record);
-    const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true);
+    const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true,true);
     for (const note of review.notes) log?.(note);
     if (!review.verdict) {
         for (const line of review.checked ?? []) log?.('此项已核对，整楼尚未锁定：' + line);

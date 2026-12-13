@@ -211,6 +211,12 @@
 #larre-root #lr-house-rules textarea { resize:vertical; }
 #larre-root #lr-house-rules small { display:block; margin:3px 0; }
 #larre-root .lr-rule-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+#larre-root #lr-house-rules .lr-list { margin:6px 0; border-bottom:1px solid var(--lr-line); }
+#larre-root #lr-house-rules .lr-list[open] { padding-bottom:10px; }
+#larre-root #lr-house-rules [role=status]:not(:empty) { display:block; margin-top:8px; font-size:.94em; overflow-wrap:anywhere; }
+#larre-root #lr-house-rules select { text-overflow:ellipsis; }
+#larre-root #lr-house-rules .lr-btn:disabled { opacity:.5; cursor:default; }
+#larre-root #lr-scheme-apply, #larre-root #lr-house-save { background:#6a465f; color:#fff; border-color:transparent; }
 
 @media (max-width:600px), (pointer:coarse) and (max-height:500px) {
   #lr-settings-dialog {

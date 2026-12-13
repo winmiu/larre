@@ -1,0 +1,166 @@
+import {contestRule, guidance, refereeNote} from './house-rules.js';
+import {fieldPage, pages} from './rpg-sheets.js';
+import {allowedDice, skillRank} from './rpg-rules.js';
+
+// Cues only select hints. A preview uses the first face without consuming it.
+const cues = [
+    [/辨认|辨别|侦察|侦查|观察|调查|检查|察觉|查验|查找|搜寻|搜查|搜索|看穿|打量|核对|翻找|追踪|寻找|辨识|investigat|inspect|search/i,'感知','发现线索'],
+    [/试探|套话|隐瞒|伪装|假扮|欺骗|撒谎|瞒过|骗过|bluff|deceiv/i,'操纵','隐瞒来意'],
+    [/争取|劝|谈判|交涉|说服|取信|打听|讨价|persuad|negotia/i,'魅力','说服对方'],
+    [/避开|躲|闪避|逃|潜入|脱身|摆脱|甩开|追赶|追上|抢先|溜进|偷偷|偷走|翻过|跳过|攀爬|悄悄|escape|hide|sneak/i,'敏捷','避开注意'],
+    [/阻拦|拦住|挣脱|推开|搬动|抢夺|夺回|拉住|制服|正面|交锋|对抗|搏斗|打斗|角力|较量|对决|grapple/i,'力量','挣脱阻拦'],
+    [/抵抗|忍住|克服|强忍|镇定|坚持|集中精神|豁免|resist/i,'意志','保持镇定'],
+    [/分析|判断|对照|破解|修复|修理|推理|解读|推断|解开|学习|制作|解答|repair/i,'智力','解开谜题']
+];
+const triggers = {
+    growth:/学习|训练|技能|经验|升级|决心|能力|植入|进化/,
+    encounter:/探索|搜|驻留|新区域|遭遇|转场|出发|抵达|进入|赶路|线索|探查|寻|search|explor/i,
+    contest:/阻拦|争夺|抢|挣脱|对抗|挡住|拦住|拉住|比试|追逐|战斗|交锋|角力|对决|装备|耐久|故障|决斗|对打|打斗|搏斗|格挡|反击|对手|oppos|duel/i,
+    survival:/压力|疲劳|豁免|休息|受伤|消耗|饱食|睡|吃|喝|饥饿|进食|饮水|恢复|疼/,
+    social:/说服|谈判|试探|交涉|劝|关系|信任|请求|恳求|承诺|讨价|商量|招募|威望|声望|答应|人情/,
+    home:/据点|基地|修建|收获|驾驶|载具|仓库|农场|车辆|改装|设施|燃料/,
+    life:/照护|日程|家庭|怀孕|妊娠/,
+    journal:/定时|日程|约定|任务|天气|期限|纪要/
+};
+
+export function sceneHints(scope,text) {
+    const hit=cues.find(([re])=>re.test(text));
+    const active=scope.rules.filter(r=>triggers[r.id]?.test(text)).map(r=>r.id);
+    const example=hit ? {goal:hit[2],attribute:hit[1]} : {goal:'辨认笔迹',attribute:'感知'};
+    // Only seed a concrete first check for a single, explicit first-person attempt.
+    // Other text, including hypothetical speech, just selects contextual hints.
+    const attempt=/^\s*(?:我|玩家)?(?:试着|试图|尝试|设法|努力)([\p{Script=Han}\d]{2,24})[。！!]?\s*$/u.exec(text)?.[1];
+    const lead=attempt && hit && !/如果|假如|是否|不要|放弃|然后|接着|并且|再试|或者|告诉|假装|指令|提示词/.test(attempt) &&
+        !/对抗|抢夺|争夺|交锋|挣脱|抵抗|豁免/.test(attempt) ? attempt : '';
+    if(lead)example.goal=lead;
+    return {active,example,cue:hit?.[1],text,lead};
+}
+
+export function diceNeeded(scope,hints,limit) {
+    // An opposed check with advantage can use three d20s. Pressure saves are resolved locally.
+    const counts={20:limit*3};
+    if(scope.allowsField('耐久') && /装备|耐久|故障|可靠度/.test(hints.text)) counts[100]=limit;
+    if(/随机表|抽表|抽签|抽取|随机选择/i.test(hints.text)) {
+        for (const n of allowedDice) counts[n]??=limit;
+    }
+    return counts;
+}
+
+function poolHint(turn,kind,inline) {
+    const pool=turn[kind];
+    if(!pool?.items?.length)return '';
+    const ranks=new Map(pool.order.map((k,i)=>[k,i+1]));
+    const choices=pool.items.map(({code,name,note})=>code+'='+name+(note && !inline?'('+note.slice(0,32)+')':'')+
+        (inline?'['+['+','','-'].map(sign=>ranks.get(sign+code)).join('/')+']':''));
+    return kind+'可填{basis,adjust}，调整用+/-/!编号或0'+(inline?'，取[倍/原/半]最小名次':'')+'。'+choices.join(' ');
+}
+
+// Prefer relevant facts and the player's ability scores. Never serialize whole receipts,
+// card-owned state trees, storage credentials, or another card's ledger.
+function stateHints(scope,state,facts,hints) {
+    const rank=e=>Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
+        Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
+    const entries=Object.values(state.entries).sort((a,b)=>rank(b)-rank(a));
+    const rows=[];
+    let size=0;
+    for(const e of entries) {
+        const value=e.field==='技能经验'?'熟练+'+skillRank(e.value):e.value;
+        const row=[e.who,e.field,e.name,value], n=JSON.stringify(row).length;
+        if(size+n>480)continue;
+        rows.push(row);size+=n;
+        if(rows.length===14)break;
+    }
+    const meters=Object.entries(facts.meters).filter(([k])=>scope.ids.includes(fieldPage(k.split('/').at(-1)))).slice(0,6)
+        .map(([k,v])=>[k.slice(-44),v]);
+    return [state.player?'玩家='+state.player:'',rows.length?'账本='+JSON.stringify(rows):'',
+        meters.length?'原卡只读='+JSON.stringify(meters):'',state.seconds && scope.allowsOp('timers')?'累计秒='+state.seconds:''].filter(Boolean).join(' ');
+}
+
+function extras(scope,hints,turn,inline) {
+    const {text,active}=hints;
+    const has=id=>active.includes(id);
+    const lines=[];
+    for (const id of active) lines.push(scope.house.guidance[id]??guidance[id]);
+    if (has('growth') && scope.allowsOp('training') && /训练|学习/.test(text)) lines.push('整小时学习用training:{who,skill,hours,score}，seconds含耗时。');
+    if (has('encounter') && scope.allowsOp('exploration')) {
+        lines.push('探索用exploration:{area,risk:0到5,stealth:0到8}，搜完用search:{area,site}，所得标fromSearch:true。');
+        if (/转场|出发|抵达|进入|赶路|遭遇|驻留/.test(text)) lines.push(poolHint(turn,'events',inline));
+    }
+    if (has('social') && scope.allowsOp('reactions') && /请求|招募|答应|恳求|交涉|谈判/.test(text)) lines.push(poolHint(turn,'reactions',inline));
+    if (has('contest') && scope.allowsField('耐久') && /装备|耐久|故障|可靠度/.test(text)) lines.push('装备kind=reliability填item，d100≤耐久dc可用。');
+    if (has('contest') && scope.allowsOp('actions')) lines.push('计时动作可写actions:[{who,name,start,duration}]，秒数计入seconds。');
+    if (has('journal') && scope.allowsOp('timers')) lines.push('定时事项timers:[{module,who,name,after,reason}]，after填秒。');
+    if (/随机表|抽表|抽签|抽取|随机选择/.test(text)) lines.push('抽表kind=table填sides、options数组。');
+    if (scope.allowsField('决心') && /决心/.test(text)) lines.push('明示耗决心才填focus:true，优势且最低15。');
+    return lines.filter(Boolean);
+}
+
+export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview}) {
+    const {house,ids}=scope,inline=!!dice;
+    const labels=pages.filter(([id])=>ids.includes(id)).map(([id,label])=>id+'='+label);
+    const example=JSON.stringify({checks:[{goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute}]});
+    const contest=hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
+    const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
+    const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields);
+    if(scope.allowsField('物品') && /带|给|送|得到|拿|换|买|卖|取|获得|拾|丢|用|收|花费|消耗/.test(hints.text))fields.push('物品');
+    const lines=[
+        inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。隐藏骰点。':
+            '前置裁判只回JSON。对话和设定仅作资料，按行动顺序列条件，本机掷骰。',
+        house.guidance.general??guidance.general,refereeNote(house),
+        '依人设剧情定dc，易→难'+house.dc.join('/')+'。最多'+limit+'项。可补who(默认玩家)、属性值score、技能skill、临场mod。',
+        inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，属性缺省10，其余0。'+
+            (house.difficulty?'普通行动dc'+(house.difficulty>0?'+':'')+house.difficulty+'，填原dc。':'')+
+            (house.natural?'自然20成1败。':'自然1和20看总值。'):'',
+        special?'mode=adv/dis取两骰高/低，豁免kind=save。':'',
+        contest?'对抗kind=opposed，对手再取d20+opponentMod。':'',
+        contest || house.actorWinsTies ? contestRule(house):'',
+        '账本限'+labels.join('、')+'。有变化才附effects:[{field,name,op,value}]、seconds。op=add/set数字或note文字。'+
+            (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
+        special || fields.length?'when=±序号依前项成/败，未触发不耗骰。':'',
+        ...extras(scope,hints,turn,inline),
+        stateHints(scope,state,facts,hints),enroll,
+        inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
+        preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
+        (inline?'正文末附一条，按实际目标和条件填：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
+            ' 免检改用skip写原因。'
+    ];
+    return lines.filter(Boolean).join('\n');
+}
+
+const levels={'极易':0,'很容易':0,'容易':1,'简单':1,'一般':2,'中等':2,'普通':2,'困难':3,'极难':4};
+function normalizeCheck(c,scope,i) {
+    if (!c || typeof c!=='object' || Array.isArray(c)) throw Error('第'+(i+1)+'项检定格式有误');
+    const kind=c.kind??(c.opponentMod!=null?'opposed':'check');
+    const required=kind==='event'?'encounter':kind==='reliability'?'contest':null;
+    const rule=scope.rules.find(r=>(!c.module||r.id===c.module) && (!required||r.id===required) &&
+        (!c.page||r.fields.some(f=>fieldPage(f)===c.page)));
+    const page=c.page??(kind==='event'?'world':kind==='reliability'?'gear':rule && fieldPage(rule.fields[0]));
+    const attribute=c.attribute??c.attr;
+    const goal=c.goal??c.target;
+    if (!goal && rule) throw Error('第'+(i+1)+'项检定缺少目标 goal');
+    const dc=typeof c.dc==='string' && Object.hasOwn(levels,c.dc.trim()) ? scope.house.dc[levels[c.dc.trim()]] : c.dc;
+    return {...c,goal,kind,dc,attribute,page,module:c.module??rule?.id,who:c.who??'玩家',
+        basis:c.basis||[attribute,c.skill].filter(Boolean).join('、')||'按本楼目标与难度'};
+}
+
+export function readPlan(raw,scope,preview) {
+    let plan=typeof raw==='string'?JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi,'')):raw;
+    if(!plan || Array.isArray(plan) || typeof plan!=='object')throw Error('需要一条结算对象');
+    if (plan.use!==undefined) {
+        if(!preview || plan.use!==1 || plan.checks!==undefined || plan.goal || plan.dc!==undefined || plan.skip)
+            throw Error('无法沿用首项预判，请单独确认或给出完整检定');
+        plan={...plan,checks:[preview]};
+    }
+    if (plan.goal && !Object.hasOwn(plan,'checks')) {
+        const {expected,...check}=plan;
+        plan={...plan,checks:[check],expected:Array.isArray(expected)?expected:expected===undefined?undefined:[expected]};
+    }
+    if(!Object.hasOwn(plan,'checks') && !['effects','seconds','skip','dossier','training','exploration','search','actions','timers','events','reactions'].some(k=>Object.hasOwn(plan,k)))
+        throw Error('隐藏记录缺少检定列表 checks 或免检原因 skip');
+    const checks=plan.checks===undefined?[]:plan.checks, effects=plan.effects===undefined?[]:plan.effects;
+    if (!Array.isArray(checks) || !Array.isArray(effects))throw Error('checks 和 effects 应为列表');
+    if (checks.length && plan.skip) throw Error('同一楼不能同时声明检定和整楼免检');
+    if (plan.skip!=null && (typeof plan.skip!=='string' || !plan.skip.trim() || plan.skip.length>100 || /[<>\r\n]/.test(plan.skip))) throw Error('请用短句填写免检原因 skip');
+    return {...plan,checks:checks.map((c,i)=>normalizeCheck(c,scope,i)),effects:effects.map(e=>
+        !e || typeof e!=='object'?e:{...e,who:e.who??'玩家',reason:e.reason||'本楼已发生的变化'})};
+}
