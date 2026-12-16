@@ -17,7 +17,7 @@ export function campaignScope(profile, floorRules) {
     const key = JSON.stringify([ids,rules.map(rule=>rule.id)]);
     return {
         ids, all, rules, key, allowsField, house:houseRules(floorRules),
-        matches:receipt=>receipt?.scope === key || (all && receipt && !receipt.scope),
+        matches:receipt=>receipt?.scope === key || receipt?.scopeAfterEdit===key || (all && receipt && !receipt.scope),
         allowsOp:op=>ids.includes(operations[op]),
         state(state) {
             return {...state,entries:Object.fromEntries(Object.entries(state.entries).filter(([,e])=>allowsField(e.field)))};

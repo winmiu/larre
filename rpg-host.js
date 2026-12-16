@@ -1,10 +1,11 @@
-import {campaignInstructions, diceNeeded, readPlan, sceneHints} from './rpg-input.js';
+import {campaignInstructions, diceNeeded, readPlan, sceneHints, resolveNames} from './rpg-input.js';
 import {campaignScope} from './rpg-scope.js';
 import {floorDice} from './scene-check.js';
 import {describeTurn, settle, stateBefore, playerIndex} from './rpg-engine.js';
 import {stringHash} from './reply-audit.js';
 import {requestJudgeText} from './profile-judge.js';
-import {dossierFor, dossierPrompt, knownScores, withDossier} from './rpg-dossier.js';
+import {dossierFor, dossierPrompt, knownScores} from './rpg-dossier.js';
+import {characterState,statHint} from './character-stats.js';
 
 function clip(v,n=550){return typeof v==='string'?v.trim().slice(0,n):'';}
 export function cardFields(ctx){
@@ -71,15 +72,10 @@ function cardMeters(ctx,index){
 
 function frameFor(ctx,turn,profile) {
     const scope=campaignScope(profile,turn.houseRules), dossier=dossierFor(ctx,profile);
-    let state=scope.state(withDossier(stateBefore(ctx),dossier));
+    const state=scope.state(characterState(ctx,profile,stateBefore(ctx)));
     const index=playerIndex(ctx);
     const message=String(ctx.chat[index]?.mes??''), text=stringHash(message);
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
-    if(!dossier && scope.allowsField('属性')) {
-        const player=ctx.name1||'玩家';
-        const attributes=knownScores(ctx,player,state);
-        if(Object.keys(attributes).length)state=withDossier(state,{status:'ready',player,attributes});
-    }
     return {state,scope,text,index,dossier,limit:floorDice(turn).length,hints:sceneHints(scope,message)};
 }
 
@@ -89,6 +85,8 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
     const facts=await sceneFacts(ctx,type,maxContext,log);
     signal.throwIfAborted();
     const system=campaignInstructions({...frame,turn,facts});
+    const stats=statHint(frame.state,frame.hints.text);
+    if(stats)log?.('裁判请求已带入 · '+stats);
     const data=[facts.fields,facts.lore && '相关设定 '+facts.lore,'最近剧情\n'+facts.recent].filter(Boolean).join('\n');
     const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:data}],signal,Math.min(2800,768+frame.limit*100));
     signal.throwIfAborted();
@@ -119,7 +117,7 @@ export function prepareInline(ctx,turn,profile,random) {
     const enroll=enrollment?dossierPrompt(enrollment,scope,known):'';
     let preview,proposal;
     if(hints.lead && !enrollment && scope.rules.length) {
-        proposal={...hints.example,dc:scope.house.dc[2]};
+        proposal=resolveNames({...hints.example,dc:scope.house.dc[2]},state,hints,true);
         const plan=readPlan({checks:[proposal]},scope);
         preview=settle(plan,{state,scope,limit,rollDie:()=>dice[20][0]}).rolls[0];
     }
@@ -148,6 +146,7 @@ function checkReports(plan,rolls) {
 // replay a random draw. A bad effect may preserve only the fully checked results.
 function resolve(turn,frame,plan,source,keepChecks) {
     const {state,scope,text,owned,limit}=frame;
+    plan={...plan,checks:plan.checks.map(c=>resolveNames(c,state,frame.hints,plan.checks.length===1))};
     let verified,checked,checkedRolls;
     const onChecks=(counts,rolls)=>{checked=counts;checkedRolls=rolls;};
     const onResolved=(counts,rolls)=>{

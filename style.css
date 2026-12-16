@@ -195,6 +195,65 @@
 #larre-root #lr-page-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; margin-top:.45em; }
 #larre-root #lr-page-options label { display:flex; align-items:center; gap:5px; cursor:pointer; }
 #larre-root #lr-dossier { margin:4px 0 10px; }
+#larre-root .lr-edit-stats {
+  display:flex; justify-content:space-between; gap:8px; align-items:center;
+  width:100%; margin:6px 0; padding:8px 12px; background:#ffffff40; color:#57334d;
+}
+#larre-root .lr-edit-stats:disabled { opacity:.55; }
+#larre-root #lr-stats-saved:empty { display:none; }
+#lr-stats {
+  position:fixed; inset:0; z-index:40015; margin:auto; transform:none; padding:0;
+  width:min(460px,calc(100vw - 20px)); max-width:calc(100vw - 20px);
+  max-height:90vh; max-height:calc(96dvh - 18px - env(safe-area-inset-bottom));
+  color-scheme:light; color:#362332; background:#f4edf2; text-shadow:none;
+  border:1px solid #bfa7b9; border-radius:16px; box-shadow:0 16px 58px #21142455;
+  font:14px/1.5 system-ui,sans-serif; overflow:hidden;
+}
+#lr-stats:not([open]), #lr-stats [hidden] { display:none; }
+#lr-stats[open] { display:flex; flex-direction:column; }
+#lr-stats::backdrop { background:#25142465; }
+#lr-stats * { box-sizing:border-box; min-width:0; text-shadow:none; }
+#lr-stats :is(header,footer) { flex:none; display:flex; align-items:center; gap:10px; padding:12px 16px; background:#e7d9e3; }
+#lr-stats h2 { margin:0; font-size:19px; color:#52334a; }
+#lr-stats .lr-stats-body { overflow-y:auto; overscroll-behavior:contain; padding:12px 16px; scrollbar-width:thin; }
+#lr-stats :is(small,p,[role=status]) { color:#65465e; font-size:13px; overflow-wrap:anywhere; }
+#lr-stats p { margin:6px 0 10px; }
+#lr-stats :is(button,input,select) {
+  padding:5px 8px; font:inherit; min-height:36px; margin:0; color:#402037; background:#fffbfe;
+  border:1px solid #bda7b6; border-radius:8px;
+}
+#lr-stats :is(input,select) { display:block; width:100%; }
+#lr-stats input[type=number] { appearance:textfield; text-align:center; }
+#lr-stats input[type=number]::-webkit-inner-spin-button { appearance:none; }
+#lr-stats input:invalid { border-color:#b52f4b; }
+#lr-stats :focus-visible { outline:2px solid #864664; outline-offset:1px; }
+#lr-stats button { padding-inline:13px; cursor:pointer; }
+#lr-stats button:disabled { opacity:.5; }
+#lr-stats .lr-actor { display:flex; align-items:center; gap:10px; white-space:nowrap; }
+#lr-stats #lr-actor-name { margin-top:8px; }
+#lr-stats details { border-top:1px solid #d7c6d2; padding-bottom:7px; }
+#lr-stats summary { cursor:pointer; font-weight:650; padding:10px 0; color:#5c364e; }
+#lr-stats summary small { font-weight:400; margin-left:8px; }
+#lr-stats .lr-stat-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 14px; }
+#lr-stats .lr-stat-grid label { display:grid; align-items:center; overflow-wrap:anywhere; grid-template-columns:1fr minmax(0,56%); gap:4px; }
+#lr-stats #lr-attributes label { grid-template-columns: 2.2em minmax(0,1fr) 2.1em; }
+#lr-stats #lr-attributes small { text-align:center; color:#793a60; font-weight:650; font-variant-numeric:tabular-nums; }
+#lr-stats .lr-skill-row { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(62px,1fr) minmax(0,1fr); gap:5px 8px; margin-bottom:10px; }
+#lr-stats .lr-skill-row small { grid-column:1/-1; text-align:end; }
+#lr-stats #lr-stat-save { background:#6a3d5f; color:white; border-color:transparent; }
+#lr-stats #lr-stat-status { margin-right:auto; flex:1; }
+#lr-stats footer button { flex:none; }
+@media(max-width:600px) {
+  #lr-stats { font-size:16px; }
+  #lr-stats :is(header,footer,.lr-stats-body) { padding:10px 12px; }
+  #lr-stats :is(input,button,select) { min-height:44px; }
+  #lr-stats .lr-stat-grid { column-gap:9px; }
+  #lr-stats footer { flex-wrap:wrap; justify-content:end; gap:6px 10px; }
+  #lr-stats #lr-stat-status { flex-basis:100%; }
+}
+@media(max-width:340px) {
+  #lr-stats .lr-stat-grid { grid-template-columns:minmax(0,1fr); }
+}
 #larre-root #lr-dossier label { display:block; font-size:.9em; }
 #larre-root #lr-dossier textarea { display:block; box-sizing:border-box; width:100%; margin:5px 0 8px; padding:7px 9px; color:inherit; font:inherit; background:transparent; border:1px solid var(--lr-line); border-radius:7px; resize:vertical; }
 

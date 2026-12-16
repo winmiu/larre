@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {statsKey,characterState,classicStats,saveStats,statHint} from '../character-stats.js';
+import {attributes,dossierKey,queueDossier,knownScores} from '../rpg-dossier.js';
+import {attachReceipt,currentState,describeTurn} from '../rpg-engine.js';
+import {prepareCampaign,prepareInline,settleInline,narration} from '../rpg-host.js';
+import {judgePrompt,storyPrompt} from '../story-turn.js';
+
+const row=(name,value,field='属性')=>({name,value,field});
+const floor=()=>({token:'a123456789abcdef',dice:[1,2,3],events:{items:[]},reactions:{items:[]}});
+const action=(mes='我试着辨认签名。')=>({is_user:true,mes});
+const scene=()=>({name1:'小禾',chat:[action()],chatMetadata:{},async saveChat(){}});
+const edit=(ctx,p,patch,who='小禾',turn)=>saveStats(ctx,p,who,patch,turn,()=>{});
+const read=(ctx,p,name,field='属性',who='小禾')=>characterState(ctx,p).entries[JSON.stringify([who,field,name])]?.value;
+function play(ctx,p,plan,random=()=>.45) {
+    const turn=floor(), frame=prepareInline(ctx,turn,p,random);
+    const result=settleInline(turn,frame,JSON.stringify(plan),true);
+    turn.campaign=result;
+    const reply={mes:'故事',swipe_id:0,swipe_info:[{},{}]};
+    attachReceipt(reply,result);ctx.chat.push(reply);
+    return {turn,frame,result,reply};
+}
+
+test('manual edits are atomic, scoped to one chat, and cannot override a failed save',async()=>{
+    const ctx=scene(),p={rpgFlags:{growth:false},rpgPages:['world']};
+    await assert.rejects(edit(ctx,p,[row('感知',19),row('力量',101)]),/力量/);
+    for(const v of [-1,5,1.5,'2',NaN])await assert.rejects(edit(ctx,p,[row('辨认',v,'技能')]),/辨认/);
+    await assert.rejects(edit(ctx,p,[row('{{user}}',2,'技能')]),/名称/);
+    await assert.rejects(edit(ctx,p,[row('观察',0,'技能')],'  '),/人物/);
+    ctx.saveChat=async()=>{throw Error('写入失败');};
+    await assert.rejects(edit(ctx,p,[row('感知',12)]),/写入失败/);
+    assert.deepEqual(ctx.chatMetadata,{});assert.deepEqual(p,{rpgFlags:{growth:false},rpgPages:['world']});
+    ctx.saveChat=async()=>{};
+    await edit(ctx,p,[row('感知',18),row('辨认',0,'技能'),row('压力',0,'压力')]);
+    assert.equal(p.rpgFlags.growth,true);assert.deepEqual(p.rpgPages,['world','profile','skills']);
+    assert.equal(p.rpgJudge,undefined);assert.equal(p.rpgMode,undefined);
+    assert.equal(p[statsKey],undefined);assert.equal(read(scene(),{},'感知'),undefined);
+    const other=scene();delete other.chatMetadata;
+    const copy={};await edit(other,copy,[row('敏捷',13)]);
+    assert.equal(read(other,structuredClone(copy),'敏捷'),13);
+});
+
+test('edits override stale dossier, native and old receipt, then the next growth takes precedence on its own swipe',async()=>{
+    const ctx=scene(),p={};
+    const archive={player:'小禾',status:'ready',attributes:{感知:10},skills:{}};
+    ctx.chatMetadata[dossierKey]=structuredClone(archive);
+    const grow={goal:'辨认签名',dc:13,attribute:'感知',score:1,effects:[{field:'属性',name:'感知',op:'add',value:1}]};
+    const first=play(ctx,p,grow);assert.equal(read(ctx,p,'感知'),11);
+    const native={小禾:{属性:{感知:8}},其他:{属性:{感知:99}}};
+    ctx.chatMetadata.variables={stat_data:structuredClone(native)};
+    await edit(ctx,p,[row('感知',16),row('辨认',59,'技能经验'),row('经验',249,'经验')],'玩家',first.turn);
+    assert.equal(read(ctx,p,'感知'),16);
+    const locked=prepareInline(ctx,first.turn,p,()=>assert.fail('duplicate roll'));
+    assert.equal(locked.campaign,first.result);assert.equal(locked.campaign.rolls[0].total,10);
+    ctx.chat.push(action());
+    const {frame,turn,result,reply}=play(ctx,p,{...grow,skill:'辨认',rank:8});
+    assert.match(frame.prompt,/感知",16/);assert.doesNotMatch(frame.prompt,/感知",8|感知",99/);
+    assert.equal(result.rolls[0].total,15);
+    assert.match(describeTurn(result),/感知16（\+3）.*辨认 \+2/);
+    assert.equal(read(ctx,p,'感知'),17);assert.equal(read(ctx,p,'经验','经验'),250);
+    assert.equal(read(ctx,p,'辨认','技能经验'),60);
+    assert.match(result.notes.join(''),/2 级/);
+    assert.equal(prepareInline(ctx,turn,p,()=>0).campaign,result);
+    reply.swipe_id=1;reply.mes='另一条回复';
+    assert.equal(read(ctx,p,'感知'),16);assert.equal(read(ctx,p,'经验','经验'),249);
+    reply.swipe_id=0;reply.mes='故事';
+    assert.equal(read(ctx,p,'感知'),17);
+    ctx.chatMetadata=structuredClone(ctx.chatMetadata);
+    await edit(ctx,p,[row('力量',13)]);
+    assert.equal(read(ctx,p,'感知'),17);
+    assert.deepEqual(ctx.chatMetadata[dossierKey],archive);assert.deepEqual(ctx.chatMetadata.variables.stat_data,native);
+    ctx.chat.push(action());
+    const next=prepareInline(ctx,floor(),p,()=>.45);
+    assert.match(next.prompt,/感知",17/);assert.match(next.prompt,/熟练\+4","60XP/);
+    assert.equal(next.preview.total,17);assert.match(next.prompt,/经验",250/);
+});
+
+test('use actual actor and activation scope, pending enrollment cannot overwrite edits',async()=>{
+    const ctx=scene(),p={};
+    await edit(ctx,p,[row('感知',12),row('辨认',2,'技能')]);
+    await edit(ctx,p,[row('感知',6),row('辨认',4,'技能')],'小雨');
+    const pending=queueDossier(ctx,p,'');
+    const frame=prepareInline(ctx,floor(),p,()=>.45);
+    assert.equal(knownScores(ctx,pending.player,frame.state).感知,12);
+    assert.match(frame.prompt,/感知",12/);assert.match(frame.prompt,/感知",6/);
+    delete ctx.chatMetadata[dossierKey];
+    const actions=[{who:'小雨',goal:'辨认',dc:10},{who:'我',goal:'辨认',dc:10}];
+    const {result}=play(ctx,p,{checks:actions});
+    assert.deepEqual(result.rolls.map(r=>r.total),[12,13]);
+    assert.ok(result.changes.every(c=>c.who==='小禾'));
+    ctx.chat.push(action());
+    p.rpgPages=['profile'];
+    const filtered=prepareInline(ctx,floor(),p,()=>.45);
+    assert.doesNotMatch(filtered.prompt,/熟练\+\d|XP/);assert.equal(filtered.preview.total,11);
+    p.rpgPages=['storage'];
+    assert.doesNotMatch(prepareInline(ctx,floor(),p,()=>.45).prompt,/人物值优先|感知",12|熟练\+\d/);
+});
+
+test('an identified opponent uses their own sheet once, an unnamed opponent keeps the legacy modifier',async()=>{
+    const ctx=scene(),p={};
+    await edit(ctx,p,[row('力量',16)]);
+    await edit(ctx,p,[row('力量',12),row('角力',2,'技能')],'小雨');
+    ctx.chat[0]=action('我和小雨角力。');
+    const c={goal:'角力',kind:'opposed',attribute:'力量',opponentMod:8};
+    const {frame,result}=play(ctx,p,{checks:[{...c,opponent:'小雨',opponentSkill:'角力'},c]});
+    assert.match(frame.prompt,/opponentAttribute/);
+    assert.deepEqual(result.rolls.map(r=>r.dc),[13,18]);
+    assert.deepEqual(result.rolls.map(r=>r.total),[13,13]);
+    assert.match(result.rolls[0].applied,/小雨.*力量12.*角力 \+2/);
+});
+
+test('only verified player ability rolls earn XP, explicit changes and training do not double-credit',async()=>{
+    const ctx=scene(),p={};
+    await edit(ctx,p,[row('感知',16),row('辨认',0,'技能经验')]);
+    const attempt={goal:'辨认',dc:15};
+    const xp={field:'经验',name:'等级经验',op:'add',value:7};
+    const turn=play(ctx,p,{checks:[attempt,{...attempt,when:1}],effects:[xp],training:{who:'玩家',skill:'辨认',hours:1},seconds:3600});
+    assert.equal(turn.result.rolls[1].skipped,true);
+    assert.equal(read(ctx,p,'经验','经验'),7);
+    assert.equal(read(ctx,p,'辨认','技能经验'),5);
+    ctx.chat.push(action());
+    const miss=play(ctx,p,{checks:[attempt,attempt],effects:[{...xp,field:'技能经验',name:'辨认',value:4}]});
+    assert.equal(miss.result.rolls[0].success,false);
+    assert.equal(read(ctx,p,'经验','经验'),9);assert.equal(read(ctx,p,'辨认','技能经验'),9);
+    ctx.chat.push(action());
+    const broken=play(ctx,p,{checks:[attempt],effects:[{...xp,value:'许多'}]});
+    assert.ok(broken.result.ledgerIssue);assert.deepEqual(broken.result.changes,[]);
+    ctx.chat.push(action('你好'));assert.deepEqual(play(ctx,p,{skip:'问好'}).result.changes,[]);
+    assert.equal(read(ctx,p,'经验','经验'),9);
+});
+
+test('manual public meters stay local and can change without injecting a conflicting native value',async()=>{
+    const ctx=scene(),p={};
+    ctx.chatMetadata.variables={stat_data:{玩家:{体能:74,压力:17},小雨:{体能:95}}};
+    await edit(ctx,p,[row('体能',80,'体能'),row('压力',0,'压力'),row('决心',1,'决心')]);
+    const {frame,result}=play(ctx,p,{goal:'辨认',dc:12,focus:true,effects:[{field:'体能',name:'体能',op:'add',value:-2}]});
+    assert.match(frame.prompt,/体能",80/);assert.match(frame.prompt,/小雨\/体能",95/);
+    assert.doesNotMatch(frame.prompt,/玩家\/体能",74|玩家\/压力",17/);
+    assert.equal(read(ctx,p,'体能','体能'),78);
+    assert.equal(read(ctx,p,'决心','决心'),0);
+    assert.equal(result.rolls[0].dice.length,2);
+    assert.equal(ctx.chatMetadata.variables.stat_data.玩家.体能,74);
+});
+
+test('a full ledger cannot crowd out the player stats and the published d100 channels receive manual data',async()=>{
+    const ctx=scene(),p={};
+    await edit(ctx,p,attributes.map((name,i)=>row(name,i+10)));
+    const state=characterState(ctx,p,currentState(ctx.chat));
+    for(let i=0;i<100;i++)state.entries['s'+i]={who:'另一个人物',field:'技能',name:'特长'+i,value:2};
+    state.entries.new={who:'小雨',field:'属性',name:'感知',value:15,editId:state.editRevision};
+    const compact=statHint(state,'辨认');
+    assert.match(compact,/小雨.*感知",15/);
+    for(const name of attributes)assert.ok(compact.includes(name));
+    assert.ok(compact.length<550);
+    const turn={...floor(),characterHint:classicStats(ctx,p)};
+    assert.match(storyPrompt(turn),/感知",13/);assert.match(judgePrompt(turn),/感知",13/);
+    assert.doesNotMatch(judgePrompt(turn),/<!--LR/);
+    assert.match(storyPrompt({...turn,verdict:['略']}),/感知",13/);
+});
+
+test('independent judge sees the same compact values and the main story receives the verified modifiers once',async()=>{
+    const ctx=scene(),p={},turn=floor();let calls=0;
+    await edit(ctx,p,[row('感知',18),row('辨认',15,'技能经验')]);
+    ctx.generateRaw=async ({prompt})=>{
+        calls++;assert.match(prompt[0].content,/感知",18/);assert.match(prompt[0].content,/熟练\+2","15XP/);
+        assert.doesNotMatch(prompt[0].content,/d20=|editId|手动调整/);
+        return '{"goal":"辨认签名","who":"玩家","dc":16,"score":8}';
+    };
+    const judge=()=>prepareCampaign(ctx,{judgeRoute:'main'},turn,p,'normal',8192,new AbortController().signal,()=>.45);
+    turn.campaign=await judge();
+    assert.equal(turn.campaign.rolls[0].total,16);
+    assert.match(narration(turn.campaign),/感知18（\+4）.*辨认 \+2/);
+    assert.equal(await judge(),turn.campaign);assert.equal(calls,1);
+});
+
+test('final chat-completion request includes edits once, with no extra call or modification of player text',async()=>{
+    const p={rpgMode:'plus',rpgJudge:false,events:[],reactions:[]},key='char:demo.png:demo';
+    const cfg={chatProfiles:{[key]:p},enabledChats:{[key]:true}};
+    const events=new EventEmitter();
+    const ctx={...scene(),chatId:'demo',characterId:0,characters:[{avatar:'demo.png'}],mainApi:'openai',
+        eventTypes:{GENERATE_AFTER_DATA:'assembled',CHAT_COMPLETION_SETTINGS_READY:'out',MESSAGE_RECEIVED:'received',GENERATION_ENDED:'end'},
+        eventSource:events,extensionSettings:{larre_winmiu_v1:cfg},
+        generateRaw(){assert.fail('extra API');},saveSettingsDebounced(){},setExtensionPrompt(k,v){this.slot=v;}};
+    await edit(ctx,p,[row('感知',18),row('辨认',4,'技能')]);
+    globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+    globalThis.SillyTavern={getContext:()=>ctx};
+    (await import('../index.js?stats-test')).onActivate();
+    const request=structuredClone(ctx.chat);
+    await globalThis.LarreDiceIndependentInterceptor(request,8192,()=>assert.fail('aborted'),'normal');
+    const data={prompt:[{role:'system',content:ctx.slot},{role:'user',content:request[0].mes}]};
+    events.emit('assembled',data,false);
+    const out={type:'normal',messages:data.prompt};events.emit('out',out);
+    const text=out.messages.map(m=>m.content).join('\n');
+    assert.equal(text.split('感知",18').length,2);assert.match(text,/熟练\+4/);
+    assert.doesNotMatch(text,/\[lr-|larreCharacterStats|editId/);
+    assert.equal(ctx.chat[0].mes,action().mes);
+    const turn=ctx.chat[0].extra.larreDiceFloorV2;
+    ctx.chat.push({mes:'信封摊开了。<!--LR-'+turn.token+' {"use":1} -->'});
+    events.emit('received',1,'normal');events.emit('end');
+    assert.equal(ctx.chat[1].mes,'信封摊开了。');
+    assert.equal(turn.campaign.rolls[0].total,turn.campaignDice[20][0]+8);
+    assert.equal(read(ctx,p,'辨认','技能经验'),1);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼判定已带入.*发往接口.*感知18/);
+});

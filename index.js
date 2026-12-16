@@ -15,6 +15,7 @@ import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-eng
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
+import {classicStats,statHint} from './character-stats.js';
 import {houseRules} from './house-rules.js';
 import {applyDefaultScheme} from './rule-manager.js';
 import {campaignScope} from './rpg-scope.js';
@@ -408,7 +409,7 @@ function receiveInline(ctx, msg, id, pending) {
         if (inline.enrollment) {
             const profile = profileFor(initSettings(),pending.key);
             const dossier = confirmDossier(ctx,profile,inline.enrollment,record.dossier,inline.scope,inline.known);
-            inline.state = inline.scope.state(withDossier(inline.state,dossier));
+            inline.state = inline.scope.state({...withDossier(inline.state,dossier),tracked:true});
             if (!ctx.chatMetadata) persist();
             log('玩家档案已保存到本聊天。');
         }
@@ -542,6 +543,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             return;
         }
         const {turn, label, source} = floorTurn(ctx, cfg, key);
+        if(!plus && !turn.verdict)turn.characterHint=classicStats(ctx,profile);
         let judged = false;
         let judgeCancelled = false;
         let campaign = null;
@@ -641,6 +643,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         updateRerollButton();
         if(inline){
             log(label+' · 随主楼生成，'+prompt.length+' 字符，额外模型请求 0 次。'+(inline.hints.cue?'已提示留意'+inline.hints.cue+'相关行动。':''));
+            const stats=statHint(inline.state,inline.hints.text);
+            if(stats)log('本楼判定已带入 · '+stats);
             if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
             return;
         }
@@ -952,6 +956,8 @@ function buildUI() {
             <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
           </div>
           <section class="lr-view" id="lr-home" role="tabpanel" aria-labelledby="lr-tab-home" tabindex="0">
+            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats"><strong>人物数值</strong><span>编辑属性与成长 ›</span></button>
+            <div id="lr-stats-saved" class="lr-help" role="status"></div>
             <details id="lr-dossier" class="lr-drawer" hidden><summary>开局建档</summary>
               <p id="lr-dossier-status" class="lr-help" role="status"></p>
               <label>人设补充（选填）<textarea id="lr-dossier-note" rows="2" maxlength="600" placeholder="例如：我是家里的账房，擅长辨认笔迹。"></textarea></label>
@@ -966,6 +972,7 @@ function buildUI() {
             <details id="lr-dice-types" hidden><summary>按骰型查看</summary><div></div></details>
           </section>
           <section class="lr-view" id="lr-ledger" role="tabpanel" aria-labelledby="lr-tab-ledger" tabindex="0" hidden>
+            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats">编辑人物数值</button>
             <small id="lr-elapsed"></small><div id="lr-sheet"></div>
           </section>
           <section class="lr-view" id="lr-log" role="tabpanel" aria-labelledby="lr-tab-log" tabindex="0" hidden>
@@ -1062,7 +1069,6 @@ function buildUI() {
         persist(); updateScope();
     });
     terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null),
-        ()=>chatKey() ? dossierFor(context(),profileFor(initSettings())) : null,
         ()=>chatKey() ? profileFor(initSettings()) : null);
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         settings:initSettings,refreshWeights:renderRows,refreshRules:terminal.refresh,

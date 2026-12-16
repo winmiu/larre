@@ -25,7 +25,7 @@ export function queueDossier(ctx, profile, note) {
 }
 
 export function playerName(name, player) {
-    return player && ['玩家','{{user}}'].includes(name) ? player : name;
+    return player && ['玩家','{{user}}','我','user'].includes(name) ? player : name;
 }
 
 // Only trust native scores when the enclosing actor is explicitly the player.

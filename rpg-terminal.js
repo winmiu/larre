@@ -3,7 +3,7 @@ import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
 import { enabledRules, levelInfo, skillRank } from './rpg-rules.js';
 import {contestRule, guidance, houseRules} from './house-rules.js';
-import {withDossier} from './rpg-dossier.js';
+import {characterState} from './character-stats.js';
 
 function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -42,7 +42,7 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
-export function setupTerminal(root, getContext, getKey, getPages, getDossier, getProfile) {
+export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
     const home = root.querySelector('#lr-home');
     const grid = node('div',null,'lr-app-grid');
     const detail = node('div',null,'lr-app-detail');
@@ -127,7 +127,10 @@ export function setupTerminal(root, getContext, getKey, getPages, getDossier, ge
             if (ledger.length) {
                 block.append(table(['对象','项目','当前值','依据'],ledger.map(e=>{
                     let value=e.value;
-                    if(e.field==='技能经验'){value+=' XP · 熟练 +'+skillRank(e.value);}
+                    if(e.field==='技能经验'){
+                        const base=ledger.find(r=>r.who===e.who && r.field==='技能' && r.name===e.name)?.value??0;
+                        value+=' XP · 熟练 +'+Math.max(base,skillRank(e.value));
+                    }
                     if(e.field==='经验'){const l=levelInfo(e.value);value+=' XP · 等级 '+l.level;}
                     return [e.who,e.field+' / '+e.name,value,e.reason];
                 }),'本局结算'));
@@ -173,7 +176,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getDossier, ge
     function refresh(state) {
         if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
         const ctx = getContext();
-        records = key && ctx?.chat ? Object.values((state ?? withDossier(currentState(ctx.chat),getDossier?.())).entries) : [];
+        records = key && ctx?.chat ? Object.values((state ?? characterState(ctx,getProfile?.())).entries) : [];
         render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});

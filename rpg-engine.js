@@ -50,6 +50,7 @@ function attribute(state,who,name,fallback) {
  return state.entries[keyOf(who,'属性',name)]?.value ?? fallback;
 }
 const ranges={属性:[1,100],技能:[0,8],风险:[0,5],卫生:[0,100],声望:[-100,100],关系:[-100,100],耐久:[0,100],饱食:[0,100],水分:[0,100],疲劳:[0,100],压力:[0,1000],决心:[0,100],体能:[0,10000]};
+export const statRanges={...ranges,经验:[0,10000000],技能经验:[0,10000000]};
 const signed=new Set(['关系','声望','冷热']);
 Object.assign(ranges,{信任:[0,100],士气:[0,100],维护:[0,100],安全:[0,100],舒适:[0,100],载具耐久:[0,100]});
 const pressureResults = [
@@ -75,8 +76,21 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  }
  const actor=name=>playerName(word(name),state.player);
  const before=(who,field,name)=>changes.get(keyOf(who,field,name)) ?? state.entries[keyOf(who,field,name)];
- function record(who,field,name,value,reason) { if(scope && !scope.allowsField(field))return; const next={who,field,name,value,reason}; changes.set(keyOf(who,field,name),next); }
- const readonly=(f,n)=>readOnly.includes(f)||readOnly.includes(n);
+ function record(who,field,name,value,reason) {
+  if(scope && !scope.allowsField(field))return;
+  const next={who,field,name,value,reason};
+  const editId=before(who,field,name)?.editId;
+  if(editId)next.editId=editId;
+  changes.set(keyOf(who,field,name),next);
+ }
+ const readonly=(f,n,who)=>!before(who,f,n)?.editId && !(f==='技能经验' && before(who,'技能',n)?.editId) &&
+  (readOnly.includes(f)||readOnly.includes(n));
+ const awards=new Map();
+ function earn(who,field,name) {
+  if(!fields.has(field) || readonly(field,name,who))return;
+  const key=keyOf(who,field,name);
+  awards.set(key,{who,field,name,amount:(awards.get(key)?.amount??0)+1});
+ }
  const search=groups.has('encounter') ? plan.search : null;
  let canLoot=false;
  if(search){
@@ -126,30 +140,53 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   const attr=abilityCheck?whole(attribute(state,who,attrName,c.score??10),1,100,at+' 属性 score'):10;
   const skill=c.skill?word(c.skill):'';
   const knownSkill=before(who,'技能',skill)?.value;
-  const xp=before(who,'技能经验',skill)?.value??0;
-  const prof=skill && abilityCheck?Math.max(whole(knownSkill??c.rank,0,8,at+' 熟练 rank',0),skillRank(xp)):0;
+  const experience=before(who,'技能经验',skill);
+  const rank=knownSkill??(experience?.editId?0:c.rank);
+  const prof=skill && abilityCheck?Math.max(whole(rank,0,8,at+' 熟练 rank',0),skillRank(experience?.value??0)):0;
   if(prof%2)throw Error('技能加值须为0、2、4、6或8');
   const mod=abilityCheck || kind==='event'?whole(c.mod,-20,20,at+' 修正 mod',0):0;
   const base=Math.floor((attr-10)/2)+prof+mod;
   let focus=false;
-  if(c.focus===true && (before(who,'决心','决心')?.value??0)>0 && !readonly('决心','决心') && abilityCheck){
+  if(c.focus===true && (before(who,'决心','决心')?.value??0)>0 && !readonly('决心','决心',who) && abilityCheck){
    focus=true;mode='adv'; record(who,'决心','决心',before(who,'决心','决心').value-1,'本次使用决心');
   }
   const dice=[takeDie(faces)];
   if(mode!=='normal' && abilityCheck) dice.push(takeDie(faces));
   const raw=mode==='dis'?Math.min(...dice):Math.max(...dice);
-  let dc, total=(focus?Math.max(15,raw):raw)+base,success,detail='';
+  let dc, total=(focus?Math.max(15,raw):raw)+base,success,detail='',opposing='';
   if(kind==='event'){total=raw+mod;detail=total<=6?'平静':total<=11?'环境事件':total<=17?'实体遭遇':'复合事件';success=total>6;}
   else if(kind==='table'){total=raw;const options=c.options;if(!Array.isArray(options)||options.length<2||options.length>faces)throw Error('随机表缺少本卡候选');detail=word(options[Math.floor((raw-1)*options.length/faces)],95);success=true;}
   else if(kind==='reliability'){dc=whole(before(who,'耐久',c.item)?.value??c.dc,0,100,at+' 装备耐久 dc');total=raw;success=raw<=dc;detail=success?'可用':'故障';}
   else {
    const difficulty=typeof c.dc==='string'?c.dc.normalize('NFKC').trim().replace(/^DC\s*(?=\d)/i,''):c.dc;
-   dc=kind==='opposed'?takeDie(20)+whole(c.opponentMod,-20,40,at+' 对手修正 opponentMod',0):whole(difficulty,1,80,at+' 难度 dc');
+   if(kind==='opposed') {
+    const other=typeof c.opponent==='string' && c.opponent.trim()?actor(c.opponent):'';
+    const opposedAttr=c.opponentAttribute?word(c.opponentAttribute):attrName;
+    const score=other?attribute(state,other,opposedAttr,null):null;
+    const face=takeDie(20);
+    if(score!=null) {
+     const opposingSkill=c.opponentSkill?word(c.opponentSkill):'';
+     const bonus=opposingSkill?Math.max(before(other,'技能',opposingSkill)?.value??0,skillRank(before(other,'技能经验',opposingSkill)?.value??0)):0;
+     dc=face+Math.floor((score-10)/2)+bonus;
+     opposing='对手 '+other+' d20='+face+' · '+opposedAttr+score+(opposingSkill?' · '+opposingSkill+' +'+bonus:'');
+    }else dc=face+whole(c.opponentMod,-20,40,at+' 对手修正 opponentMod',0);
+   }else dc=whole(difficulty,1,80,at+' 难度 dc');
    if (kind==='check') dc=bounded(dc+(scope?.house?.difficulty ?? 0),1,80);
    const passed=kind==='opposed' && !scope?.house?.actorWinsTies ? total>dc : total>=dc;
    success=scope?.house?.natural===false ? passed : raw===20 || (raw!==1 && passed);
   }
-  rolls.push({name,who,basis,kind,faces,dice,total,dc,success,detail,mode});
+  const roll={name,who,basis,kind,faces,dice,total,dc,success,detail,mode};
+  if(abilityCheck && (attrName || skill || mod || opposing)) {
+   const signed=n=>n<0?String(n):'+'+n;
+   roll.applied=[attrName && attrName+attr+'（'+signed(Math.floor((attr-10)/2))+'）',
+    skill && skill+' '+signed(prof),mod?'临场 '+signed(mod):'',opposing].filter(Boolean).join(' · ');
+  }
+  if(abilityCheck && state.tracked && who===state.player) {
+   const xpRow=Object.values(state.entries).find(e=>e.who===who && e.field==='经验');
+   earn(who,'经验',xpRow?.name??'经验');
+   if(skill)earn(who,'技能经验',skill);
+  }
+  rolls.push(roll);
   onChecks?.(rollCounts(rolls,used),rolls.slice());
  }
  if(rolls.length)onChecks?.(rollCounts(rolls,used),rolls.slice());
@@ -161,9 +198,12 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   if(scope && !scope.allowsField(e.field))continue;
   if(!condition(e.when,rolls,at+' when'))continue;
   if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
-  const who=actor(e.who), field=word(e.field,16), name=word(e.name), reason=word(e.reason,120);
+  const who=actor(e.who), field=word(e.field,16), reason=word(e.reason,120);
+  let name=word(e.name);
+  if(field==='经验' && state.tracked && who===state.player)
+   name=Object.values(state.entries).find(r=>r.who===who && r.field===field)?.name??'经验';
   if(!fields.has(field))throw Error('记录项未启用：'+field);
-  if(readonly(field,name)){notes.push(name+'由原卡记录');continue;}
+  if(readonly(field,name,who)){notes.push(name+'由原卡记录');continue;}
   let value;
   const textSet=e.op==='set' && ['档案','状态','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
   if(e.op==='note' || textSet){if(ranges[field] || ['经验','技能经验','仓储','燃料','人手','物品','行动时刻'].includes(field))throw Error(at+'「'+field+'/'+name+'」需要数值');value=word(e.value,150);}
@@ -179,9 +219,10 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    value=bounded(fractional?Math.round(n*10)/10:n,lo,hi);
   }else throw Error('未知记录操作');
   const previous=before(who,field,name)?.value??0;
+  if(field==='技能' && value%2)throw Error(at+' 技能加值须为0、2、4、6或8');
   record(who,field,name,value,reason);
   if(field==='经验'){const info=levelInfo(value);notes.push(who+' 等级 '+info.level+' · 本级经验 '+info.xp+' · 累计可分配属性点 '+info.points);}
-  if(field==='技能经验'){notes.push(who+' '+name+' 熟练加值 +'+skillRank(value));}
+  if(field==='技能经验'){notes.push(who+' '+name+' 熟练加值 +'+Math.max(before(who,'技能',name)?.value??0,skillRank(value)));}
   if(field==='声望') {
    const tier=value< -75?'死敌':value< -25?'仇视':value<25?'中立':value<75?'友善':'传奇';
    notes.push(who+' · '+name+' 声望 '+value+'（'+tier+'）');
@@ -225,15 +266,28 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   const {who,skill,hours}=plan.training, owner=actor(who), name=word(skill);
   const duration=whole(hours,1,8760,'训练时长 hours');
   if(duration*3600>seconds)throw Error('训练时长超过本楼剧情时间');
-  if(!readonly('技能经验',name)){
+  if(!readonly('技能经验',name,owner)){
    const intelligence=attribute(state,owner,'智力',whole(plan.training.score??10,1,100,'训练智力 score'));
    const previous=before(owner,'技能经验',name)?.value??0;
    if(previous<155){
     const next=Math.min(155,previous+duration*Math.max(0,5+2*Math.floor((intelligence-10)/2)));
     record(owner,'技能经验',name,next,'安全场所的主动训练');
-    notes.push(owner+' '+name+' 训练 '+duration+' 小时 · 熟练 +'+skillRank(next));
+    notes.push(owner+' '+name+' 训练 '+duration+' 小时 · 熟练 +'+Math.max(before(owner,'技能',name)?.value??0,skillRank(next)));
    }
   }
+ }
+ // A recorded award or training takes precedence. Never award a skipped check,
+ // an NPC action or an invalid ledger, and never modify the player's baseline.
+ for(const [key,{who,field,name,amount}] of awards) {
+  if(changes.has(key))continue;
+  const old=before(who,field,name)?.value??0;
+  const value=Math.min(statRanges[field][1],old+amount);
+  if(value<=old)continue;
+  record(who,field,name,value,'实际检定 +'+(value-old));
+  if(field==='经验' && levelInfo(value).level>levelInfo(old).level)
+   notes.push(who+' 升到 '+levelInfo(value).level+' 级 · 累计可分配属性点 '+levelInfo(value).points);
+  if(field==='技能经验' && skillRank(value)>Math.max(skillRank(old),before(who,'技能',name)?.value??0))
+   notes.push(who+' '+name+' 熟练加值 +'+skillRank(value));
  }
  for(const [key,label,module] of [['events','事','encounter'],['reactions','人','social']]){
   const pick=plan[key];
@@ -261,7 +315,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10};
 }
 export function describeTurn(r) {
- const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+'] → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
+ const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
  const lines=[...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+c.value+'（'+c.reason+'）'),...r.notes];
  if(!rows.length && r.seconds) lines.push('剧情经过 '+r.seconds+' 秒。');
  return lines.join('\n') || '本楼没有检定记录。';

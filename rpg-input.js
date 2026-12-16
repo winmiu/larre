@@ -1,12 +1,18 @@
 import {contestRule, guidance, refereeNote} from './house-rules.js';
 import {fieldPage, pages} from './rpg-sheets.js';
-import {allowedDice, skillRank} from './rpg-rules.js';
+import {allowedDice} from './rpg-rules.js';
+import {isStat,statHint} from './character-stats.js';
+import {playerName} from './rpg-dossier.js';
 
-// Cues only select hints. A preview uses the first face without consuming it.
+// A cue can fill a missing attribute if it exists on this actor's sheet.
+// A preview uses the first face without consuming it.
 const cues = [
     [/辨认|辨别|侦察|侦查|观察|调查|检查|察觉|查验|查找|搜寻|搜查|搜索|看穿|打量|核对|翻找|追踪|寻找|辨识|investigat|inspect|search/i,'感知','发现线索'],
     [/试探|套话|隐瞒|伪装|假扮|欺骗|撒谎|瞒过|骗过|bluff|deceiv/i,'操纵','隐瞒来意'],
     [/争取|劝|谈判|交涉|说服|取信|打听|讨价|persuad|negotia/i,'魅力','说服对方'],
+    [/威慑|威吓|震慑|吓退|恐吓|intimidat/i,'威慑','震慑对方'],
+    [/耐力|长跑|长途奔跑|负重行走|耐力赛|endurance/i,'耐力','坚持长跑'],
+    [/抵抗干扰|抵抗寒冷|抵抗影响|抵御|抵抗力/,'抵抗','抵抗干扰'],
     [/避开|躲|闪避|逃|潜入|脱身|摆脱|甩开|追赶|追上|抢先|溜进|偷偷|偷走|翻过|跳过|攀爬|悄悄|escape|hide|sneak/i,'敏捷','避开注意'],
     [/阻拦|拦住|挣脱|推开|搬动|抢夺|夺回|拉住|制服|正面|交锋|对抗|搏斗|打斗|角力|较量|对决|grapple/i,'力量','挣脱阻拦'],
     [/抵抗|忍住|克服|强忍|镇定|坚持|集中精神|豁免|resist/i,'意志','保持镇定'],
@@ -36,6 +42,26 @@ export function sceneHints(scope,text) {
     return {active,example,cue:hit?.[1],text,lead};
 }
 
+// Short replies sometimes omit the stat names. Only match an existing value
+// for this actor, never a skill borrowed from a different check or character.
+export function resolveNames(check,state,hints,single) {
+    if(check.kind && !['check','save','opposed'].includes(check.kind))return check;
+    const who=playerName(check.who??'玩家',state.player);
+    const own=Object.values(state.entries).filter(e=>e.who===who && isStat(e));
+    if(!own.length)return check;
+    const text=typeof check.goal==='string'?check.goal:'';
+    const lead=single && who===state.player && hints.lead;
+    const attr=cues.find(([re])=>re.test(text))?.[1] || (lead && hints.cue);
+    const result={...check};
+    if(!check.attribute && attr && own.some(e=>e.field==='属性' && e.name===attr)) result.attribute=attr;
+    if(!check.skill) {
+        const skill=own.filter(e=>(e.field==='技能' || e.field==='技能经验') &&
+            (text.includes(e.name) || (lead && lead.includes(e.name)))).sort((a,b)=>b.name.length-a.name.length)[0];
+        if(skill)result.skill=skill.name;
+    }
+    return result;
+}
+
 export function diceNeeded(scope,hints,limit) {
     // An opposed check with advantage can use three d20s. Pressure saves are resolved locally.
     const counts={20:limit*3};
@@ -60,19 +86,27 @@ function poolHint(turn,kind,inline) {
 function stateHints(scope,state,facts,hints) {
     const rank=e=>Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
         Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
-    const entries=Object.values(state.entries).sort((a,b)=>rank(b)-rank(a));
+    const entries=Object.values(state.entries).filter(e=>!isStat(e)).sort((a,b)=>rank(b)-rank(a));
     const rows=[];
     let size=0;
     for(const e of entries) {
-        const value=e.field==='技能经验'?'熟练+'+skillRank(e.value):e.value;
-        const row=[e.who,e.field,e.name,value], n=JSON.stringify(row).length;
+        const row=[e.who,e.field,e.name,e.value], n=JSON.stringify(row).length;
         if(size+n>480)continue;
         rows.push(row);size+=n;
         if(rows.length===14)break;
     }
-    const meters=Object.entries(facts.meters).filter(([k])=>scope.ids.includes(fieldPage(k.split('/').at(-1)))).slice(0,6)
+    const overrides=Object.values(state.entries).filter(e=>e.editId);
+    const meters=Object.entries(facts.meters).filter(([k])=>{
+        const path=k.split('/'),field=path.pop();
+        return scope.ids.includes(fieldPage(field)) && !overrides.some(e=>e.field===field &&
+            path.some(part=>playerName(part,state.player)===e.who));
+    }).slice(0,6)
         .map(([k,v])=>[k.slice(-44),v]);
-    return [state.player?'玩家='+state.player:'',rows.length?'账本='+JSON.stringify(rows):'',
+    const stats=statHint(state,hints.text);
+    return [state.player?'玩家='+state.player:'',stats,stats?'检定填对应attribute、skill原名，mod只算临场。':'',
+        state.tracked && (scope.allowsField('经验') || scope.allowsField('技能经验'))?
+            '检定经验本机记。剧情成长用effects按原名add增量。':'',
+        rows.length?'账本='+JSON.stringify(rows):'',
         meters.length?'原卡只读='+JSON.stringify(meters):'',state.seconds && scope.allowsOp('timers')?'累计秒='+state.seconds:''].filter(Boolean).join(' ');
 }
 
@@ -98,7 +132,8 @@ function extras(scope,hints,turn,inline) {
 export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview}) {
     const {house,ids}=scope,inline=!!dice;
     const labels=pages.filter(([id])=>ids.includes(id)).map(([id,label])=>id+'='+label);
-    const example=JSON.stringify({checks:[{goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute}]});
+    const sample={goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute};
+    const example=JSON.stringify({checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const contest=hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
     const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields);
@@ -112,7 +147,9 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
             (house.difficulty?'普通行动dc'+(house.difficulty>0?'+':'')+house.difficulty+'，填原dc。':'')+
             (house.natural?'自然20成1败。':'自然1和20看总值。'):'',
         special?'mode=adv/dis取两骰高/低，豁免kind=save。':'',
-        contest?'对抗kind=opposed，对手再取d20+opponentMod。':'',
+        contest?'对抗kind=opposed，对手再取d20+opponentMod。'+
+            (Object.values(state.entries).some(e=>e.field==='属性' && e.who!==state.player)?
+                '对手有数值则填opponent人名、opponentAttribute、可选opponentSkill，按相同公式代替opponentMod。':''):'',
         contest || house.actorWinsTies ? contestRule(house):'',
         '账本限'+labels.join('、')+'。有变化才附effects:[{field,name,op,value}]、seconds。op=add/set数字或note文字。'+
             (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
@@ -130,7 +167,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
 const levels={'极易':0,'很容易':0,'容易':1,'简单':1,'一般':2,'中等':2,'普通':2,'困难':3,'极难':4};
 function normalizeCheck(c,scope,i) {
     if (!c || typeof c!=='object' || Array.isArray(c)) throw Error('第'+(i+1)+'项检定格式有误');
-    const kind=c.kind??(c.opponentMod!=null?'opposed':'check');
+    const kind=c.kind??(c.opponentMod!=null || c.opponentAttribute?'opposed':'check');
     const required=kind==='event'?'encounter':kind==='reliability'?'contest':null;
     const rule=scope.rules.find(r=>(!c.module||r.id===c.module) && (!required||r.id===required) &&
         (!c.page||r.fields.some(f=>fieldPage(f)===c.page)));

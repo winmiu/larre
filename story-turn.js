@@ -42,6 +42,7 @@ export function judgePrompt(turn, omittedNotes) {
         '难度=很容易/容易/一般/困难/极难/客观不可能；世界=现实/一般/严格阶位；强弱=明显劣势/劣势/相当/优势/明显优势；临场=不利/中性/有利。',
     ];
     const rules = houseRules(turn.houseRules);
+    if (turn.characterHint) lines.push('按数值评估难度和强弱。'+turn.characterHint);
     if (rules.note) lines.push(refereeNote(rules));
     if (turn.events.items.length) lines.push('转场看时地未完事务：事|调整|事实 ' + describe(turn.events, omittedNotes, true));
     if (turn.reactions.items.length) lines.push('NPC未决看动机代价：人|调整|事实 ' + describe(turn.reactions, omittedNotes, true));
@@ -51,7 +52,7 @@ export function judgePrompt(turn, omittedNotes) {
 
 export function storyPrompt(turn, omittedNotes) {
     if (turn.verdict?.length) {
-        const verdict = '【larre·本楼裁定】动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
+        const verdict = '【larre·本楼裁定】'+(turn.characterHint?turn.characterHint+'\n':'')+'动笔前沿用：' + turn.verdict.map(briefVerdict).join('；');
         if (!auditText(turn.verdict)) return verdict + ' 依主预设写故事。';
         return verdict + '（点数/阈值）本楼不补判。' + floorOutcomeRule;
     }
@@ -59,6 +60,7 @@ export function storyPrompt(turn, omittedNotes) {
         '【larre】先判后写，按序取骰。' + sceneRules, checkInstructions(floorDice(turn),turn.houseRules),
     ];
     const rules = houseRules(turn.houseRules);
+    if (turn.characterHint) lines.push('按数值评估难度和强弱。'+turn.characterHint);
     if (rules.note) lines.push(refereeNote(rules));
     if (turn.events.items.length) lines.push('事：自然转场按时地、未完事务。' + describe(turn.events, omittedNotes, false));
     if (turn.reactions.items.length) lines.push('人：未决NPC选择按动机、关系和代价。' + describe(turn.reactions, omittedNotes, false));
