@@ -77,7 +77,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  const actor=name=>playerName(word(name),state.player);
  const before=(who,field,name)=>changes.get(keyOf(who,field,name)) ?? state.entries[keyOf(who,field,name)];
  function record(who,field,name,value,reason) {
-  if(scope && !scope.allowsField(field))return;
+  if(scope && !scope.allowsChange(field))return;
   const next={who,field,name,value,reason};
   const editId=before(who,field,name)?.editId;
   if(editId)next.editId=editId;
@@ -181,7 +181,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    roll.applied=[attrName && attrName+attr+'（'+signed(Math.floor((attr-10)/2))+'）',
     skill && skill+' '+signed(prof),mod?'临场 '+signed(mod):'',opposing].filter(Boolean).join(' · ');
   }
-  if(abilityCheck && state.tracked && who===state.player) {
+  if(abilityCheck && state.tracked && who===state.player && scope?.autoGrowth!==false) {
    const xpRow=Object.values(state.entries).find(e=>e.who===who && e.field==='经验');
    earn(who,'经验',xpRow?.name??'经验');
    if(skill)earn(who,'技能经验',skill);
@@ -195,7 +195,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  for(const [index,e] of plan.effects.entries()){
   const at='第'+(index+1)+'条账本变更';
   if(!e || typeof e!=='object')throw Error(at+' 格式有误');
-  if(scope && !scope.allowsField(e.field))continue;
+  if(scope && !scope.allowsChange(e.field))continue;
   if(!condition(e.when,rolls,at+' when'))continue;
   if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
   const who=actor(e.who), field=word(e.field,16), reason=word(e.reason,120);

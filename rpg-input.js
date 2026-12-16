@@ -104,6 +104,7 @@ function stateHints(scope,state,facts,hints) {
         .map(([k,v])=>[k.slice(-44),v]);
     const stats=statHint(state,hints.text);
     return [state.player?'玩家='+state.player:'',stats,stats?'检定填对应attribute、skill原名，mod只算临场。':'',
+        !scope.autoGrowth?'全员成长已关闭。沿用现值，不升级、不发经验、不提交成长或训练。':
         state.tracked && (scope.allowsField('经验') || scope.allowsField('技能经验'))?
             '检定经验本机记。剧情成长用effects按原名add增量。':'',
         rows.length?'账本='+JSON.stringify(rows):'',
@@ -114,7 +115,7 @@ function extras(scope,hints,turn,inline) {
     const {text,active}=hints;
     const has=id=>active.includes(id);
     const lines=[];
-    for (const id of active) lines.push(scope.house.guidance[id]??guidance[id]);
+    for (const id of active) if(id!=='growth' || scope.autoGrowth)lines.push(scope.house.guidance[id]??guidance[id]);
     if (has('growth') && scope.allowsOp('training') && /训练|学习/.test(text)) lines.push('整小时学习用training:{who,skill,hours,score}，seconds含耗时。');
     if (has('encounter') && scope.allowsOp('exploration')) {
         lines.push('探索用exploration:{area,risk:0到5,stealth:0到8}，搜完用search:{area,site}，所得标fromSearch:true。');
@@ -136,7 +137,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const example=JSON.stringify({checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const contest=hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
     const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
-    const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields);
+    const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);
     if(scope.allowsField('物品') && /带|给|送|得到|拿|换|买|卖|取|获得|拾|丢|用|收|花费|消耗/.test(hints.text))fields.push('物品');
     const lines=[
         inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。隐藏骰点。':

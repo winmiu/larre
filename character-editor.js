@@ -25,6 +25,8 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
     dialog.innerHTML=[
         '<header><h2 id="lr-stats-title">人物数值</h2><small>仅本聊天</small></header>',
         '<div class="lr-stats-body">',
+        '<label class="lr-growth-switch">自动成长 · 本局全员<input type="checkbox" role="switch" id="lr-auto-growth"></label>',
+        '<p id="lr-growth-note"></p>',
         '<label class="lr-actor">当前人物<select id="lr-actor"></select></label>',
         '<input id="lr-actor-name" aria-label="新人物名" maxlength="64" placeholder="输入剧情中的人物名" hidden>',
         '<p id="lr-stat-route"></p>',
@@ -39,6 +41,7 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
     document.body.append(dialog);
     const q=s=>dialog.querySelector(s);
     const actor=q('#lr-actor'),custom=q('#lr-actor-name'),status=q('#lr-stat-status');
+    const growth=q('#lr-auto-growth');
     const apply=q('#lr-stat-save'),cancel=q('#lr-stat-cancel'),skills=q('#lr-skills');
     let session,lastProfile,rows,inputs=[],saving=false;
     const revision=(context,p)=>(context.chatMetadata?.[statsKey]??p[statsKey])?.revision??0;
@@ -96,12 +99,14 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
     function updateMessage() {
         if(!session || saving)return;
         const edits=dirty(), p=session.p;
+        q('#lr-growth-note').textContent=growth.checked?'跑团检定和训练可获得经验。':'暂停自动升级、经验和能力成长。仍可手动改值，体能、压力等照常变化。';
         actor.disabled=!!edits.length;
         apply.disabled=busy();
         const needed=pages.filter(([id])=>!selectedPages(p).includes(id) && edits.some(e=>fieldPage(e.field)===id)).map(([,label])=>label);
         const labels={growth:'属性与成长',contest:'交锋与装备',survival:'生存与恢复'};
         for(const id of new Set(edits.map(e=>statRule(e.field))))if(p.rpgFlags?.[id]===false)needed.push(labels[id]);
         status.textContent=busy()?'正在生成，请稍后保存。':needed.length?'保存将启用 '+needed.join('、'):
+            growth.checked!==session.growth?'保存后从下次新判定起'+(growth.checked?'开启':'关闭')+'自动成长。':
             edits.length?'已修改 '+edits.length+' 项，保存后下次新判定生效。':'同楼重生成不重复加经验。';
         const total=inputs.find(e=>e.field==='经验')?.input.value;
         const info=levelInfo(Number(total||0));
@@ -132,7 +137,8 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         const p=profile(),context=ctx();
         if(!p || busy() || saving || dialog.hasAttribute('open'))return;
         const state=characterState(context,p),player=playerFor(context,p);
-        session={p,state,player,revision:revision(context,p)};
+        growth.checked=p.autoGrowth!==false;
+        session={p,state,player,revision:revision(context,p),growth:growth.checked};
         saved.textContent='';
         actor.disabled=false;actor.replaceChildren(new Option('玩家 · '+player,player));
         const names=new Set([context.name2 || context.characters?.[context.characterId]?.name,
@@ -140,7 +146,7 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         for(const name of names)if(name && name!==player)actor.add(new Option(name,name));
         actor.add(new Option('＋ 其他人物',''));
         q('#lr-stat-route').textContent=(!enabled()?'本局尚未启用。':'')+(p.rpgMode==='plus'?
-            '跑团按属性和熟练加值结算，玩家实际检定可获得经验。':'经典骰参考手动数值评估难度。自动成长请切换到 larre 跑团。');
+            '跑团按属性和熟练加值结算。':'经典骰参考手动数值，自动成长仅用于跑团。');
         draw();
         try{dialog.showModal();}catch{dialog.setAttribute('open','');}
         q('.lr-stats-body').scrollTop=0;
@@ -171,11 +177,14 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
             for(const name of added)if(!patch.some(e=>e.field.startsWith('技能') && e.name===name))throw Error('请给「'+name+'」填写基础或经验。');
             saving=apply.disabled=cancel.disabled=true;
             status.textContent='正在保存…';
-            await saveStats(context,p,who,patch,turn(),save);
+            const autoGrowth=growth.checked, switched=autoGrowth!==current.growth;
+            if(patch.length || !switched)await saveStats(context,p,who,patch,turn(),save);
+            if(switched){p.autoGrowth=autoGrowth;save();}
             if(session===current && profile()===p) {
                 close();
                 if(!busy())changed();
-                const text=who+' 已保存 '+patch.length+' 项。'+(enabled()?'下次新判定生效。':'启用本局后生效。');
+                const text=(patch.length?who+' 已保存 '+patch.length+' 项。':'')+
+                    (switched?'本局自动成长已'+(autoGrowth?'开启':'关闭')+'。':'')+(enabled()?'下次新判定生效。':'启用本局后生效。');
                 saved.textContent=text;
                 globalThis.toastr?.success?.(text,'larre');
             }

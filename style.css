@@ -230,6 +230,11 @@
 #lr-stats button { padding-inline:13px; cursor:pointer; }
 #lr-stats button:disabled { opacity:.5; }
 #lr-stats .lr-actor { display:flex; align-items:center; gap:10px; white-space:nowrap; }
+#lr-stats .lr-growth-switch { display:flex; align-items:center; justify-content:space-between; min-height:44px; font-weight:650; cursor:pointer; }
+#lr-stats #lr-auto-growth { appearance:none; cursor:pointer; width:46px; min-height:26px; height:26px; border-radius:20px; padding:3px; background:#807881; border:0; }
+#lr-stats #lr-auto-growth:checked { background:#743f64; }
+#lr-stats #lr-auto-growth::before { content:''; display:block; width:20px; height:20px; border-radius:50%; background:white; }
+#lr-stats #lr-auto-growth:checked::before { transform:translateX(20px); }
 #lr-stats #lr-actor-name { margin-top:8px; }
 #lr-stats details { border-top:1px solid #d7c6d2; padding-bottom:7px; }
 #lr-stats summary { cursor:pointer; font-weight:650; padding:10px 0; color:#5c364e; }

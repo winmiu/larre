@@ -22,6 +22,28 @@ function play(ctx,p,plan,random=()=>.45) {
     return {turn,frame,result,reply};
 }
 
+test('growth pause keeps stats, manual changes and costs but suppresses awards, training and model upgrades on both paths',async()=>{
+    const ctx=scene(),p={autoGrowth:false};
+    ctx.chat[0]=action('我训练辨认签名的技能');
+    await edit(ctx,p,[row('感知',16),row('辨认',59,'技能经验'),row('经验',249,'经验'),row('体能',50,'体能')]);
+    const plan={goal:'辨认签名',attribute:'感知',skill:'辨认',dc:12,training:{who:'玩家',skill:'辨认',hours:1},seconds:3600,
+        effects:[{field:'经验',name:'经验',op:'add',value:50},{field:'属性',name:'感知',op:'add',value:4},
+            {who:'对方',field:'技能',name:'辨认',op:'set',value:8},{field:'体能',name:'体能',op:'add',value:-3}]};
+    const {turn,frame,result}=play(ctx,p,plan);
+    assert.match(frame.prompt,/全员成长已关闭/);assert.doesNotMatch(frame.prompt,/training:|检定经验本机记/);
+    assert.equal(result.rolls[0].total,15);assert.deepEqual(result.changes.map(e=>e.value),[47]);
+    assert.equal(read(ctx,p,'经验','经验'),249);assert.equal(read(ctx,p,'辨认','技能经验'),59);
+    await edit(ctx,p,[row('感知',18)]);
+    assert.equal(prepareInline(ctx,turn,{...p,autoGrowth:true},()=>0).campaign,result);
+    ctx.chat.push(action());
+    ctx.generateRaw=async ({prompt})=>{assert.match(prompt[0].content,/全员成长已关闭/);return JSON.stringify(plan);};
+    const judged=await prepareCampaign(ctx,{judgeRoute:'main'},floor(),p,'normal',8192,new AbortController().signal,()=>.45);
+    assert.equal(judged.rolls[0].total,16);assert.deepEqual(judged.changes.map(e=>e.value),[44]);
+    p.autoGrowth=true;
+    play(ctx,p,{goal:'辨认签名',dc:12});
+    assert.equal(read(ctx,p,'经验','经验'),250);assert.equal(read(ctx,p,'辨认','技能经验'),60);
+});
+
 test('manual edits are atomic, scoped to one chat, and cannot override a failed save',async()=>{
     const ctx=scene(),p={rpgFlags:{growth:false},rpgPages:['world']};
     await assert.rejects(edit(ctx,p,[row('感知',19),row('力量',101)]),/力量/);
