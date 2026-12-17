@@ -136,7 +136,7 @@ export function createFloatingEntry(panel, refresh) {
             <button type="button" id="lr-close" aria-label="关闭 larre 面板">×</button>
         </div>
         <button type="button" id="lr-update" title="查看新版内容" hidden></button>
-        <span id="lr-clock" title="剧情时刻来自卡内时间或结算，缺少时刻时显示本分支累计时长。恢复按已结算时长计算。">✧ 剧情待计时</span>
+        <span id="lr-clock"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg><span>--:--</span></span>
     </header>`;
     const closeButton = dialog.querySelector('#lr-close');
     const shell = panel.querySelector('.lr-shell');

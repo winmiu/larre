@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.3.6",
-  "release_notes": "新增剧情时钟，白天和夜晚切换图标。没有明确时刻时显示累计时长。上药、包扎可以直接记到原伤口，重复处理不重置恢复计时。",
+  "version": "0.3.7",
+  "release_notes": "时钟改为世界书原历年月日和 24 小时制。由主楼读取当前剧情，不显示累计时长。",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

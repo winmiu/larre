@@ -1,6 +1,7 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
+import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
 import { budgetSlot, placeInChat, placeInText, presentIn, presetSlot, requestTag } from './delivery.js';
 import { workflowCandidates } from './workflow-position.js';
@@ -456,7 +457,21 @@ function receiveVerdict(id, type) {
     clearInjection();
     if (pending.campaign) {
         finishPending();
-        if (attachReceipt(msg,pending.campaign)) {
+        const token=pending.turn.token;
+        const stamp=readRecord(msg.mes,token);
+        let fields={};
+        if(stamp && stamp.body.trim()){
+            try { fields=timeFields(JSON.parse(stamp.record)); }
+            catch { pending.log('主楼时间格式不完整，沿用已有计时。','notice'); }
+            msg.mes=stamp.body;
+            const i=msg.swipe_id??0;
+            const swipe=readRecord(msg.swipes?.[i],token);
+            if(swipe)msg.swipes[i]=swipe.body;
+            const display=readRecord(msg.extra?.display_text,token);
+            if(display)msg.extra.display_text=display.body;
+            ctx.updateMessageBlock?.(id,msg);
+        }
+        if (attachReceipt(msg,{...pending.campaign,...fields})) {
             finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
@@ -619,7 +634,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                 updateRerollButton();
             }
         }
-        const prompt = inline?.prompt ?? (campaign ? narration(campaign) : storyPrompt(turn, standardNotes));
+        const prompt = inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];

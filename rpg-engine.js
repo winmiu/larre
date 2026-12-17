@@ -4,7 +4,7 @@ import {poolVerdict} from './story-turn.js';
 import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
 import {activeBleeding,conditionText,severity,woundStep} from './condition.js';
-import {cardClock,clockValue} from './story-clock.js';
+import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
 const bounded = (n, min, max) => Math.min(max, Math.max(min,n));
@@ -32,7 +32,10 @@ export function currentState(chat, end=chat.length, history) {
   if(!msg || msg.is_system) continue;
   const alt=msg.swipe_info?.[msg.swipe_id]?.extra;
   const vars=msg.variables?.[msg.swipe_id??0]??msg.variables;
-  const native=cardClock(vars?.stat_data??alt?.stat_data??msg.extra?.stat_data);
+  const {clock:native,date}=cardTime(vars?.stat_data??alt?.stat_data??msg.extra?.stat_data);
+  const dateChanged=date && date!==state.lastDate;
+  if(dateChanged)state.date=state.lastDate=date;
+  const priorClock=state.clock;
   const changed=native!=null && native!==state.lastNative;
   if(changed)state.clock=state.lastNative=native;
   const receipt=(alt && Object.hasOwn(alt,RECEIPT) ? alt : msg.extra)?.[RECEIPT];
@@ -54,6 +57,11 @@ export function currentState(chat, end=chat.length, history) {
    else if(state.clock!=null)state.clock=(state.clock+receipt.seconds)%86400;
   }
   state.rest+=receipt.rest||0;
+  if(!dateChanged){
+   const stamp=worldDate(receipt.date);
+   if(stamp)state.date=stamp;
+   else if(priorClock!=null && priorClock+receipt.seconds>=86400)state.date='';
+  }
   state.head=receipt.id;
   if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
  }
@@ -392,9 +400,8 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    notes.push(c.who+' · '+c.name+' 已到期：'+c.reason);
   }
  }
- const clock=plan.clock;
  return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10,rest,
-  ...(typeof clock==='string' && clockValue(clock)!=null?{clock}:{})};
+  ...timeFields(plan)};
 }
 export function describeTurn(r) {
  const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
@@ -406,7 +413,7 @@ export function attachReceipt(msg,turn) {
  if(!msg?.mes?.trim())return false;
  const summary=turn.rolls.filter(r=>!r.skipped).map(r=>r.name+' · '+(r.detail || (r.success?'成功':'失败'))).concat(turn.notes).join('；');
  const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds,rest:turn.rest||0,summary};
- if(turn.clock)receipt.clock=turn.clock;
+ Object.assign(receipt,timeFields(turn));
  msg.extra??={};msg.extra[RECEIPT]=receipt;
  const info=msg.swipe_info?.[msg.swipe_id];if(info){info.extra??={};info.extra[RECEIPT]=receipt;}
  return true;

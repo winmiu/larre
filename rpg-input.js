@@ -1,3 +1,4 @@
+import {timeRule} from './story-clock.js';
 import {contestRule, guidance, refereeNote} from './house-rules.js';
 import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
@@ -157,8 +158,8 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
             (Object.values(state.entries).some(e=>e.field==='属性' && e.who!==state.player)?
                 '对手有数值则填opponent人名、opponentAttribute、可选opponentSkill，按相同公式代替opponentMod。':''):'',
         contest || house.actorWinsTies ? contestRule(house):'',
-        '账本限'+labels.join('、')+'。每楼含免检必核对'+tracked.join('/')+'，填剧情经过秒数seconds和实际变化effects。'+
-            '明确楼末时刻才填clock:"HH:mm"。每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
+        '账本限'+labels.join('、')+'。免检必核对'+tracked.join('/')+'，填经过秒数seconds和变化effects。'+
+            (inline?timeRule:'')+'每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
             (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
         scope.allowsField('物品')?'如["物品","信","+1"]，耗尽填0。':'',
         scope.allowsField('关系')?'关系用对方名，记好感或称谓。':'',
@@ -170,8 +171,8 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         stateHints(scope,state,facts,hints),enroll,
         inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
-        (inline?'正文末附一条，按实际目标和条件填：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
-            ' 免检用skip写原因，仍须附时间与变化。'
+        (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
+            ' 免检用skip写原因。'
     ];
     return lines.filter(Boolean).join('\n');
 }

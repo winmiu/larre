@@ -119,8 +119,11 @@
   padding:4px 10px; border-radius:99px; border:1px solid var(--lr-edge);
   background:var(--lr-paper); box-shadow:0 2px 7px #32162d21,inset 0 0 0 2px var(--lr-tint);
   font:600 12px/1.25 system-ui,sans-serif; font-variant-numeric:tabular-nums;
-  letter-spacing:.035em; white-space:nowrap;
+  display:flex; gap:5px; align-items:center; max-width:100%; box-sizing:border-box;
+  letter-spacing:.025em; overflow-wrap:anywhere;
 }
+#lr-settings-dialog #lr-clock svg { flex:none; }
+#lr-settings-dialog #lr-update:not([hidden]) + #lr-clock { max-width:calc(100% - 130px); }
 @media(max-width:360px){#lr-settings-dialog #lr-clock {font-size:11px;padding-inline:6px;}}
 #lr-settings-dialog #lr-update[hidden] { display:none !important; }
 #lr-settings-dialog #lr-update::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--lr-highlight); }

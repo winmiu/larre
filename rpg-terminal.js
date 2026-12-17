@@ -239,7 +239,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         const current=key && ctx?.chat ? state ?? characterState(ctx,getProfile?.()):null;
         unmatched=current?.unmatched??0;
         const clock=root.closest('#lr-settings-dialog')?.querySelector('#lr-clock');
-        if(clock)clock.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);
+        if(clock)clock.title=clock.lastElementChild.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);
         records=Object.values(current?.entries??{}).filter(isCurrent);
         render();
     }
