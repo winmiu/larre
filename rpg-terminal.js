@@ -54,7 +54,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
     filter.type='search'; filter.placeholder='搜索本页资料'; filter.setAttribute('aria-label',filter.placeholder);
     const matches = node('small',null,'lr-help'); matches.setAttribute('role','status');
     filter.addEventListener('input',filterRows);
-    top.append(back,summary,reload); home.append(top,grid,filter,matches,detail);
+    top.append(back,summary,home.querySelector('.lr-edit-stats'),reload); home.append(top,grid,filter,matches,detail);
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
     let records = [], snapshot = null, stale=false, loadedSelection='';
     function filterRows() {

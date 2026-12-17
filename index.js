@@ -7,7 +7,7 @@ import { workflowCandidates } from './workflow-position.js';
 import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
-import { createFloatingEntry, releaseLabel } from './floating-entry.js';
+import { createFloatingEntry } from './floating-entry.js';
 import {selectedPages} from './rpg-sheets.js';
 import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-host.js';
 import {readPlan} from './rpg-input.js';
@@ -889,6 +889,14 @@ function updateScope() {
     updateRerollButton();
     renderCampaign?.();
     renderJudgeControls();
+    showLimit();
+    showMode();
+}
+function showLimit(){
+    root.querySelector('#lr-check-settings summary small').textContent = '每楼 '+initSettings().diceLimit+' 项';
+}
+function showMode(){
+    const key=chatKey();
     root.querySelector('#lr-scope').textContent = key ? '随角色卡和当前剧情判定 · ' + modeLabel(initSettings()) : '请先打开一个聊天。';
     renderRunLog();
 }
@@ -898,6 +906,8 @@ function renderJudgeControls() {
     if (!root || !cfg) return;
     const plus=chatKey() && profileFor(cfg).rpgMode==='plus';
     const enabled=plus ? Boolean(profileFor(cfg).rpgJudge) : cfg.judgeEnabled;
+    root.querySelector('#lr-connection summary small').textContent=enabled ?
+        ({main:'跟随主 API',custom:'独立 API',profile:'酒馆连接'}[cfg.judgeRoute]||'已开启'):'随正文判定';
     root.querySelector('#lr-judge-on').checked=enabled;
     root.querySelector('#lr-judge-options').hidden = !enabled;
     const select = root.querySelector('#lr-judge-profile');
@@ -956,7 +966,7 @@ function buildUI() {
             <button type="button" role="tab" id="lr-tab-log" aria-selected="false" aria-controls="lr-log" tabindex="-1">运行日志</button>
           </div>
           <section class="lr-view" id="lr-home" role="tabpanel" aria-labelledby="lr-tab-home" tabindex="0">
-            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats"><strong>人物数值</strong><span>编辑属性与成长 ›</span></button>
+            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats">人物数值</button>
             <div id="lr-stats-saved" class="lr-help" role="status"></div>
             <details id="lr-dossier" class="lr-drawer" hidden><summary>开局建档</summary>
               <p id="lr-dossier-status" class="lr-help" role="status"></p>
@@ -972,7 +982,7 @@ function buildUI() {
             <details id="lr-dice-types" hidden><summary>按骰型查看</summary><div></div></details>
           </section>
           <section class="lr-view" id="lr-ledger" role="tabpanel" aria-labelledby="lr-tab-ledger" tabindex="0" hidden>
-            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats">编辑人物数值</button>
+            <button type="button" class="lr-btn lr-edit-stats" aria-haspopup="dialog" aria-controls="lr-stats">人物数值</button>
             <small id="lr-elapsed"></small><div id="lr-sheet"></div>
           </section>
           <section class="lr-view" id="lr-log" role="tabpanel" aria-labelledby="lr-tab-log" tabindex="0" hidden>
@@ -981,10 +991,33 @@ function buildUI() {
           <div id="lr-scope" class="lr-sub"></div>
 
           <details class="lr-drawer lr-settings"><summary>玩法与设置</summary>
+          <div class="lr-basic">
           <label class="lr-onbar">本局启用<span class="lr-switch"><input id="lr-enabled" type="checkbox"><span aria-hidden="true"></span></span></label>
           <label class="lr-onbar">显示悬浮球<span class="lr-switch"><input id="lr-show-ball" type="checkbox" checked><span aria-hidden="true"></span></span></label>
-          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">${releaseLabel}</option></select></div>
-          <details class="lr-drawer" id="lr-house-rules"><summary>规则管理</summary>
+          </div>
+          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">larre 跑团 · d20</option></select></div>
+          <details class="lr-drawer lr-group" name="larre-settings" id="lr-check-settings"><summary>检定上限<small>每楼检定次数</small></summary>
+                <label class="lr-limit">每楼检定上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
+                <p class="lr-help" id="lr-limit-help">限制一楼可安排几项检定。优势或对抗一项可用多颗骰，实际用量见「骰子统计」。修改从新楼或手动重掷起生效。</p>
+          </details>
+          <details class="lr-drawer lr-group" name="larre-settings" id="lr-connection"><summary>独立裁判<small>随正文判定</small></summary>
+            <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
+            <p class="lr-help">开启后每个新楼会额外请求一次裁判，同楼沿用结果。</p>
+            <div id="lr-judge-options" hidden><div class="lr-presets"><label for="lr-judge-profile">裁判 API</label><select id="lr-judge-profile"></select></div>
+              <div id="lr-judge-fields" hidden>
+                <label>接口地址<input type="url" id="lr-judge-address" placeholder="https://example.com/v1" spellcheck="false"></label>
+                <label>模型名<input type="text" id="lr-judge-model" spellcheck="false"></label>
+                <label>API 密钥<input type="password" id="lr-judge-key" autocomplete="off" placeholder="仅保存在当前标签页"></label>
+                <small id="lr-key-status" role="status"></small>
+              </div>
+            </div>
+          </details>
+
+          <details class="lr-drawer lr-group" name="larre-settings" id="lr-sections"><summary>跑团设置<small>栏目、模块</small></summary>
+            <fieldset id="lr-columns"><legend>本局栏目</legend><small>勾选后切换到跑团，只生成选中的栏目。</small><div id="lr-page-options"></div></fieldset>
+            <fieldset id="lr-campaign" hidden><legend>跑团模块</legend><div id="lr-rules"></div></fieldset>
+          </details>
+          <details class="lr-drawer lr-group" name="larre-settings" id="lr-house-rules"><summary>规则与方案<small>难度、成功率、约定</small></summary>
             <fieldset><legend>跨卡方案</legend>
               <label>选择方案<select id="lr-schemes"></select></label>
               <div class="lr-rule-actions">
@@ -1001,6 +1034,8 @@ function buildUI() {
                 <small>保存下方规则和当前事件、反应权重。改名后点「更新所选」可同时更新内容。已套用的聊天保留独立副本。</small>
               </details>
               <span role="status" id="lr-scheme-status"></span>
+            </fieldset>
+            <fieldset><legend>判定规则</legend>
               <details class="lr-list"><summary>经典 d100</summary>
               <label>很容易到极难的成功率（%）<input id="lr-odds" type="text" required></label>
               <small>五档从高到低，填 1 到 99，用空格隔开。客观不可能固定为 0。</small>
@@ -1028,28 +1063,7 @@ function buildUI() {
               <span role="status" id="lr-rule-status"></span>
             </fieldset>
           </details>
-          <fieldset id="lr-columns"><legend>本局栏目</legend><small>调整勾选会切换到跑团玩法，只显示和生成所选栏目。</small><div id="lr-page-options"></div></fieldset>
-          <section id="lr-campaign" hidden>
-            <p class="lr-help">默认随主楼生成。骰子由本机掷，本楼正文写出后果，面板核对后记账。想先判再写，可在下方开启独立裁判。</p>
-            <details class="lr-drawer"><summary>跑团模块</summary><div id="lr-rules"></div></details>
-          </section>
-                <label class="lr-limit">每楼检定上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
-                <p class="lr-help" id="lr-limit-help">限制一楼可安排几项检定。优势或对抗一项可用多颗骰，实际用量见「骰子统计」。修改从新楼或手动重掷起生效。</p>
-
-          <details class="lr-drawer" id="lr-connection"><summary>独立裁判</summary>
-            <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
-            <p class="lr-help">关闭时随正文判定。开启后新楼额外请求一次裁判，同楼沿用结果。两种模式都会自动寻找预设的写作前判定步骤。</p>
-            <div id="lr-judge-options" hidden><div class="lr-presets"><label for="lr-judge-profile">裁判 API</label><select id="lr-judge-profile"></select></div>
-              <div id="lr-judge-fields" hidden>
-                <label>接口地址<input type="url" id="lr-judge-address" placeholder="https://example.com/v1" spellcheck="false"></label>
-                <label>模型名<input type="text" id="lr-judge-model" spellcheck="false"></label>
-                <label>API 密钥<input type="password" id="lr-judge-key" autocomplete="off" placeholder="仅保存在当前标签页"></label>
-                <small id="lr-key-status" role="status"></small>
-              </div>
-            </div>
-          </details>
-
-          <details class="lr-drawer"><summary>事件与反应权重</summary>
+          <details class="lr-drawer lr-group" name="larre-settings" id="lr-weights"><summary>事件与反应<small>预设、权重</small></summary>
             <div class="lr-presets"><label for="lr-preset">本聊天预设</label><select id="lr-preset"><option value="balanced">公平中立</option><option value="slice">生活日常</option><option value="dynamic">变化较多</option><option value="custom">自定义</option></select></div>
             <p class="lr-help">基础权重的修改在新楼或手动重掷时生效。正文生成时按剧情调整。</p>
             <details class="lr-list"><summary>事件走向</summary><div id="lr-events-rows" class="lr-rows"></div><button id="lr-add-events" class="lr-btn" type="button">添加事件</button></details>
@@ -1079,23 +1093,47 @@ function buildUI() {
         const cfg = initSettings();
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);
         e.target.value = cfg.diceLimit;
+        showLimit();
         persist();
     });
     root.querySelector('#lr-reroll').addEventListener('click', rerollFloor);
-    root.querySelector('#lr-connection').addEventListener('toggle', e => { if (e.target.open) updateScope(); });
+    const settings=root.querySelector('.lr-settings');
+    const groups=[...settings.querySelectorAll('.lr-group')];
+    for(const section of [settings,...groups])section.addEventListener('toggle',()=>{
+        if(!section.open)return;
+        if(section!==settings)for(const other of groups)if(other!==section)other.open=false;
+        if(section.id==='lr-connection')renderJudgeControls();
+        requestAnimationFrame(()=>{
+            if(!section.open)return;
+            const offset=section.getBoundingClientRect().top-root.getBoundingClientRect().top;
+            if(offset<0 || offset+Math.min(section.offsetHeight,root.clientHeight)>root.clientHeight)
+                root.scrollTop+=offset-4;
+        });
+    });
+    function refreshConnection(){
+        persist();
+        renderJudgeControls();
+        showMode();
+        requestAnimationFrame(()=>{
+            const select=root.querySelector('#lr-judge-profile');
+            if(!select.offsetHeight)return;
+            const bottom=select.getBoundingClientRect().bottom-root.getBoundingClientRect().bottom;
+            if(bottom>0)root.scrollTop+=bottom+8;
+        });
+    }
     root.querySelector('#lr-judge-on').addEventListener('change', e => {
         const cfg = initSettings();
         if (chatKey() && profileFor(cfg).rpgMode === 'plus') profileFor(cfg).rpgJudge = e.target.checked;
         else cfg.judgeEnabled = e.target.checked;
         if (!e.target.checked) judgeJob?.abort('judge-off');
-        persist(); updateScope();
+        refreshConnection();
     });
     root.querySelector('#lr-judge-profile').addEventListener('change', e => {
         judgeJob?.abort();
         const cfg = initSettings(), value = e.target.value;
         cfg.judgeRoute = value.startsWith('profile:') ? 'profile' : value;
         if (cfg.judgeRoute === 'profile') cfg.judgeProfileId = value.slice(8);
-        persist(); updateScope();
+        refreshConnection();
     });
     for (const [id, field] of [['#lr-judge-address','judgeAddress'],['#lr-judge-model','judgeModel']]) {
         root.querySelector(id).addEventListener('change', e => {

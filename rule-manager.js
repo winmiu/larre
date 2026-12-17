@@ -166,6 +166,6 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
             owner=p;stored=p?.houseRules;
             fill(houseRules(stored));refreshList();
         }
-        box.querySelector('fieldset').disabled=!p || locked;
+        for(const group of box.querySelectorAll('fieldset'))group.disabled=!p || locked;
     };
 }

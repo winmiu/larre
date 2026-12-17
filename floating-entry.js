@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.3.1';
+export const releaseLabel = 'larre v0.3.2';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -59,13 +59,17 @@ function movableWindow(dialog, handle) {
         const grip = Math.min(width, 120);
         const narrow = compact();
         const left = narrow ? clamp(x,0,innerWidth-width) : clamp(x, grip - width, innerWidth - grip);
-        const top = clamp(y, 0, Math.max(0, innerHeight - (narrow ? height : Math.min(height,64))));
+        const view=narrow && window.visualViewport;
+        const start=view?.offsetTop??0;
+        const top=clamp(y,start,start+Math.max(0,(view?.height||innerHeight)-height));
         dialog.style.left = left + 'px';
         dialog.style.top = top + 'px';
         position = { x:left / innerWidth, y:top / innerHeight };
     }
     function restore() {
         if (!dialog.open) return;
+        const view=window.visualViewport;
+        if(compact())dialog.style.setProperty('--lr-visible-height',Math.round(view?.height||innerHeight)+'px');
         place(position ? position.x * innerWidth : (innerWidth - dialog.offsetWidth) / 2,
               position ? position.y * innerHeight : Math.max(0,(innerHeight - dialog.offsetHeight) / 2));
     }
@@ -91,8 +95,10 @@ function movableWindow(dialog, handle) {
         else return;
         e.preventDefault();
     });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(()=>{ if (compact()) restore(); }).observe(dialog);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(restore).observe(dialog);
     window.addEventListener('resize', restore);
+    window.visualViewport?.addEventListener('resize',restore);
+    window.visualViewport?.addEventListener('scroll',()=>{if(compact())restore();});
     document.addEventListener('fullscreenchange', restore);
     return restore;
 }

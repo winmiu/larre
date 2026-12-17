@@ -26,14 +26,14 @@
 #larre-root .lr-check { accent-color: #ae8657; width: 16px; height: 16px; }
 #larre-root .lr-presets { display: flex; align-items: center; gap: 14px; margin: 5px 0 10px; }
 #larre-root .lr-presets label { min-width: 65px; }
-#larre-root .lr-presets select { flex: 1; width: auto; min-height: 34px; border-radius: 8px; border: 1px solid var(--lr-line); background: var(--SmartThemeBlurTintColor, #25242c); color: inherit; padding: 3px 8px; }
+#larre-root .lr-presets select { flex: 1 1 auto; min-width:0; max-width:100%; width:auto; text-overflow:ellipsis; min-height: 34px; border-radius: 8px; border: 1px solid var(--lr-line); background: var(--SmartThemeBlurTintColor, #25242c); color: inherit; padding: 3px 8px; }
 #larre-root .lr-help { margin: 6px 0; font-size: 12px; line-height: 1.5; opacity: .78; }
 #larre-root .lr-drawer { border-bottom: 1px solid var(--lr-line); }
 #larre-root .lr-drawer > summary, #larre-root .lr-list > summary { cursor: pointer; padding: 9px 2px; font-weight: 600; }
 #larre-root .lr-drawer[open] { padding-bottom: 8px; }
 #larre-root .lr-list { margin-inline-start: 8px; }
 #larre-root .lr-list .lr-btn { margin-top: 3px; }
-#larre-root [hidden] { display: none; }
+#larre-root [hidden] { display: none !important; }
 #larre-root #lr-judge-fields label { display: grid; gap: 3px; margin: 5px 0; font-size: .9em; }
 #larre-root #lr-judge-fields input { width: 100%; min-width: 0; padding: 4px 7px; border: 1px solid var(--lr-line); border-radius: 5px; background: var(--SmartThemeBlurTintColor); color: inherit; }
 /* Hide annotations left in the chat DOM by older versions. */
@@ -83,7 +83,7 @@
   backdrop-filter: blur(10px);
 }
 #lr-settings-dialog:not([open]) { display: none; }
-#lr-settings-dialog[open] { display: flex; flex-direction: column; position: fixed; inset: auto; margin: 0; transform: none; z-index: 40011; }
+#lr-settings-dialog[open] { display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; position:fixed; inset:auto; margin:0; transform:none; z-index:40011; min-height:0; min-width:0; height:auto; }
 #lr-settings-dialog .lr-banner {
   position: relative; isolation: isolate; overflow: hidden; display: grid; flex: none;
   cursor: grab; user-select: none; touch-action: none;
@@ -116,7 +116,7 @@
   --SmartThemeBodyColor: #352435; --SmartThemeBlurTintColor:#d2c6d3;
   --SmartThemeBorderColor:#aa96a8; --lr-line:#b29fad; --lr-soft:transparent; --lr-accent:#673858;
   margin: 0; color:var(--SmartThemeBodyColor); font-family:"Microsoft YaHei UI",system-ui,sans-serif;
-  flex: 0 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  flex: 0 1 auto; min-height:0; min-width:0; width:100%; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none;
   scrollbar-width: thin; scrollbar-color: #98819766 transparent;
 }
 #lr-settings-dialog #larre-root::-webkit-scrollbar { width: 4px; }
@@ -151,7 +151,7 @@
 #larre-root .lr-roll small { display: block; line-height: 1.6; font-size: 12px; }
 #larre-root #lr-home { max-height: 48vh; max-height: 48dvh; }
 #larre-root .lr-terminal-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; }
-#larre-root .lr-terminal-tools > :last-child { margin-left:auto; }
+#larre-root .lr-terminal-tools > span { margin-right:auto; }
 #larre-root .lr-app-grid { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:4px 6px; margin-top:8px; }
 #larre-root .lr-app-grid button { display:grid; justify-items:center; align-content:center; gap:5px; min-height:59px; font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
 #larre-root .lr-app-grid i { display:grid; place-items:center; width:28px; height:28px; border-radius:9px; background:color-mix(in srgb,var(--lr-accent) 12%,transparent); color:var(--lr-accent); font-size:15px; }
@@ -190,15 +190,29 @@
 #lr-miku-launcher:focus-visible { outline:2px solid #856580; outline-offset:2px; }
 #larre-wand[hidden] { display:none !important; }
 #larre-wand button { display:flex; align-items:center; gap:.5em; width:100%; padding:0; border:0; color:inherit; background:transparent; font:inherit; text-align:start; cursor:pointer; }
-#larre-root .lr-settings > .lr-onbar { border:0; border-bottom:1px solid var(--lr-line); border-radius:0; background:transparent; padding:8px 2px; cursor:pointer; }
-#larre-root #lr-columns { margin:.65em 0; padding:.45em .7em .65em; border:1px solid var(--lr-line); border-radius:8px; }
+#larre-root .lr-basic { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+#larre-root .lr-basic .lr-onbar, #larre-root #lr-connection .lr-onbar { border:0; padding:7px 0; background:none; gap:4px; font-size:.94em; cursor:pointer; }
+#larre-root .lr-switch { position:relative; flex:none; }
+#larre-root .lr-switch input { inset:0; width:100%; height:100%; margin:0; cursor:pointer; z-index:1; }
+#larre-root .lr-settings > .lr-presets { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:10px; }
+#larre-root .lr-group { border:0; border-top:1px solid var(--lr-line); }
+#larre-root .lr-group > summary { list-style:none; display:flex; gap:6px; align-items:center; min-height:40px; }
+#larre-root .lr-group > summary::-webkit-details-marker { display:none; }
+#larre-root .lr-group > summary small { margin-left:auto; font-weight:400; font-size:.87em; color:#654e62; }
+#larre-root .lr-group > summary::after { content:'›'; color:#714565; font:20px/1 system-ui; width:14px; text-align:center; }
+#larre-root .lr-group[open] > summary::after { transform:rotate(90deg); }
+#larre-root .lr-group[open] > summary { color:var(--lr-accent); }
+#larre-root :is(#lr-columns,#lr-campaign) { min-inline-size:0; margin:.4em 0; padding:.45em .7em .65em; border:1px solid var(--lr-line); border-radius:8px; }
+#larre-root #lr-judge-fields label { grid-template-columns:minmax(0,1fr); }
+#larre-root #lr-judge-profile { width:100%; }
 #larre-root #lr-page-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; margin-top:.45em; }
 #larre-root #lr-page-options label { display:flex; align-items:center; gap:5px; cursor:pointer; }
 #larre-root #lr-dossier { margin:4px 0 10px; }
-#larre-root .lr-edit-stats {
-  display:flex; justify-content:space-between; gap:8px; align-items:center;
-  width:100%; margin:6px 0; padding:8px 12px; background:#ffffff40; color:#57334d;
+#larre-root .lr-btn.lr-edit-stats {
+  display:inline-flex; align-items:center; justify-content:center; border:0; margin:0; font-size:12px;
+  width:auto; padding:3px 5px; background:transparent; color:#614b5e; text-underline-offset:3px;
 }
+#larre-root .lr-edit-stats:hover { text-decoration:underline; }
 #larre-root .lr-edit-stats:disabled { opacity:.55; }
 #larre-root #lr-stats-saved:empty { display:none; }
 #lr-stats {
@@ -284,16 +298,21 @@
 
 @media (max-width:600px), (pointer:coarse) and (max-height:500px) {
   #lr-settings-dialog {
+    background:#d9ced9; backdrop-filter:none; -webkit-backdrop-filter:none;
     width:min(520px, calc(100% - 16px)); max-width:calc(100% - 16px);
     max-height:calc(100vh - 20px); max-height:calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
+  #lr-settings-dialog[open] { max-height:calc(var(--lr-visible-height, 100vh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
   #lr-settings-dialog .lr-banner { aspect-ratio:auto; min-height:85px; gap:3px; padding:9px 12px 7px 16px; }
+  #lr-settings-dialog #larre-root .lr-shell { overflow:visible; }
+  #larre-root .lr-settings .lr-presets select { width:100%; }
+  #larre-root .lr-btn.lr-edit-stats { font-size:13px; min-height:44px; }
   #lr-settings-dialog #lr-dialog-title { font-size:32px; }
   #lr-settings-dialog #lr-dialog-title small { margin-top:3px; }
   #lr-settings-dialog .lr-banner button { width:44px; height:44px; }
   #lr-settings-dialog #larre-root .lr-content { padding:0 14px 14px; font-size:16px; line-height:1.65; }
-  #larre-root .lr-tabs { grid-template-columns:repeat(auto-fit,minmax(min(100%,5.7em),1fr)); gap:2px 6px; padding:4px 0; }
-  #larre-root .lr-tabs button { min-height:44px; padding:6px; }
+  #larre-root .lr-tabs { grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; padding:4px 0; }
+  #larre-root .lr-tabs button { min-height:44px; padding:4px 0; font-size:clamp(12px,3.5vw,15px); }
   #larre-root .lr-tabs button[aria-selected="true"] { background:#ffffff38; border-radius:6px 6px 0 0; }
   #larre-root :is(.lr-view,.lr-log-list), #larre-root :is(#lr-home,#lr-last,#lr-sheet) { max-height:none; overflow:visible; }
   #larre-root :is(.lr-help,.lr-sub,.lr-log-run,.lr-log-status,.lr-terminal-tools,.lr-roll small,.lr-foot small),
