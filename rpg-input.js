@@ -158,11 +158,11 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
                 '对手有数值则填opponent人名、opponentAttribute、可选opponentSkill，按相同公式代替opponentMod。':''):'',
         contest || house.actorWinsTies ? contestRule(house):'',
         '账本限'+labels.join('、')+'。每楼含免检必核对'+tracked.join('/')+'，填剧情经过秒数seconds和实际变化effects。'+
-            '每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
+            '明确楼末时刻才填clock:"HH:mm"。每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
             (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
         scope.allowsField('物品')?'如["物品","信","+1"]，耗尽填0。':'',
         scope.allowsField('关系')?'关系用对方名，记好感或称谓。':'',
-        health?'伤势以部位+伤型命名，轻1–20中21–50重51–80危81–100，处理填treated:true。按原伤续写，恢复由本机算。限时状态填duration秒。':'',
+        health?'伤势以部位+伤型命名，轻1–20中21–50重51–80危81–100，已上药或包扎才填{field:"伤势",name:原伤名,treated:true}，新伤加value。恢复由本机算。限时状态填duration秒。':'',
         scope.allowsField('疲劳')?'玩家休息填rest:true。':'',
         reconcile?'补查近期已落实但漏记的现况，另填snapshot:[[字段,名称,现值,持有人可省]]，只补缺项，不重放旧增减。无缺填snapshot:[]。':'',
         special || fields.length?'when=±序号依前项成/败，未触发不耗骰。':'',

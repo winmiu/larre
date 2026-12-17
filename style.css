@@ -113,7 +113,15 @@
 }
 #lr-settings-dialog #lr-version { margin-left:-3px; }
 #lr-settings-dialog #lr-version:hover { text-decoration:underline; }
-#lr-settings-dialog #lr-update { grid-column:1/-1; background:var(--lr-paper); padding:3px 9px; gap:6px; font-weight:650; }
+#lr-settings-dialog #lr-update { grid-column:1; grid-row:2; background:var(--lr-paper); padding:3px 9px; gap:6px; font-weight:650; }
+#lr-settings-dialog #lr-clock {
+  grid-column:1/-1; grid-row:2; place-self:center end;
+  padding:4px 10px; border-radius:99px; border:1px solid var(--lr-edge);
+  background:var(--lr-paper); box-shadow:0 2px 7px #32162d21,inset 0 0 0 2px var(--lr-tint);
+  font:600 12px/1.25 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  letter-spacing:.035em; white-space:nowrap;
+}
+@media(max-width:360px){#lr-settings-dialog #lr-clock {font-size:11px;padding-inline:6px;}}
 #lr-settings-dialog #lr-update[hidden] { display:none !important; }
 #lr-settings-dialog #lr-update::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--lr-highlight); }
 #lr-settings-dialog #lr-releases { margin:10px 0; padding:12px; border-radius:10px; background:var(--lr-control); font:13px/1.65 system-ui,sans-serif; overflow-wrap:anywhere; }

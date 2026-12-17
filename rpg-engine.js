@@ -4,6 +4,7 @@ import {poolVerdict} from './story-turn.js';
 import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
 import {activeBleeding,conditionText,severity,woundStep} from './condition.js';
+import {cardClock,clockValue} from './story-clock.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
 const bounded = (n, min, max) => Math.min(max, Math.max(min,n));
@@ -30,6 +31,10 @@ export function currentState(chat, end=chat.length, history) {
   if(msg?.is_user){player=msg;continue;}
   if(!msg || msg.is_system) continue;
   const alt=msg.swipe_info?.[msg.swipe_id]?.extra;
+  const vars=msg.variables?.[msg.swipe_id??0]??msg.variables;
+  const native=cardClock(vars?.stat_data??alt?.stat_data??msg.extra?.stat_data);
+  const changed=native!=null && native!==state.lastNative;
+  if(changed)state.clock=state.lastNative=native;
   const receipt=(alt && Object.hasOwn(alt,RECEIPT) ? alt : msg.extra)?.[RECEIPT];
   if(!receipt)continue;
   if(receipt.base!==state.head || receipt.text!==stringHash(String(player?.mes??'')) || receipt.body!==stringHash(String(msg.mes??''))){
@@ -43,6 +48,11 @@ export function currentState(chat, end=chat.length, history) {
    state.entries[keyOf(row.who,row.field,row.name)]=row;
   }
   state.seconds+=receipt.seconds;
+  if(!changed){
+   const anchor=clockValue(receipt.clock);
+   if(anchor!=null)state.clock=anchor;
+   else if(state.clock!=null)state.clock=(state.clock+receipt.seconds)%86400;
+  }
   state.rest+=receipt.rest||0;
   state.head=receipt.id;
   if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
@@ -220,8 +230,13 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name,who)){notes.push(name+'由原卡记录');continue;}
   let value;
+  const prior=before(who,field,name);
   const textSet=e.op==='set' && ['档案','状态','伤势','流血','疼痛','同伴','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
-  if(e.op==='note' || textSet){if(ranges[field] || ['经验','技能经验','仓储','燃料','人手','物品','行动时刻'].includes(field))throw Error(at+'「'+field+'/'+name+'」需要数值');value=word(e.value,150);}
+  if(field==='伤势' && e.treated===true && e.value==null){
+   value=severity(prior?.value);
+   if(!value){notes.push(name+' · 未匹配原伤，未标记处理');continue;}
+  }
+  else if(e.op==='note' || textSet){if(ranges[field] || ['经验','技能经验','仓储','燃料','人手','物品','行动时刻'].includes(field))throw Error(at+'「'+field+'/'+name+'」需要数值');value=word(e.value,150);}
   else if(e.op==='add' || e.op==='set'){
    const old=before(who,field,name)?.value??0;
    if(typeof old!=='number' && e.op==='add')throw Error('文字记录不能累加');
@@ -235,7 +250,6 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   }else throw Error('未知记录操作');
   const previous=before(who,field,name)?.value??0;
   if(field==='技能' && value%2)throw Error(at+' 技能加值须为0、2、4、6或8');
-  const prior=before(who,field,name);
   if(field==='伤势'){
    const old=severity(prior?.value),next=severity(value);
    if(typeof value==='number' && next==null)throw Error(at+' 伤势请用 0～100');
@@ -378,7 +392,9 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    notes.push(c.who+' · '+c.name+' 已到期：'+c.reason);
   }
  }
- return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10,rest};
+ const clock=plan.clock;
+ return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10,rest,
+  ...(typeof clock==='string' && clockValue(clock)!=null?{clock}:{})};
 }
 export function describeTurn(r) {
  const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
@@ -390,6 +406,7 @@ export function attachReceipt(msg,turn) {
  if(!msg?.mes?.trim())return false;
  const summary=turn.rolls.filter(r=>!r.skipped).map(r=>r.name+' · '+(r.detail || (r.success?'成功':'失败'))).concat(turn.notes).join('；');
  const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds,rest:turn.rest||0,summary};
+ if(turn.clock)receipt.clock=turn.clock;
  msg.extra??={};msg.extra[RECEIPT]=receipt;
  const info=msg.swipe_info?.[msg.swipe_id];if(info){info.extra??={};info.extra[RECEIPT]=receipt;}
  return true;

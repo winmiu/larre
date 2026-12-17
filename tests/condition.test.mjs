@@ -4,6 +4,32 @@ import {prepareInline,settleInline,prepareCampaign} from '../rpg-host.js';
 import {attachReceipt,currentState} from '../rpg-engine.js';
 import {isCurrent,elapsedFrom} from '../condition.js';
 import {nativeMeters} from '../rpg-sheets.js';
+import {clockLabel,clockValue} from '../story-clock.js';
+
+test('clock follows selected branch, midnight and settled duration only',()=>{
+    const {ctx,play}=game();
+    const label=()=>clockLabel(currentState(ctx.chat));
+    assert.equal(label(),'✧ 剧情待计时');
+    play({minutes:15});assert.equal(label(),'✧ 已过 00:15:00');
+    play({clock:'23:45'});assert.equal(label(),'☾ 剧情 23:45');
+    const {msg}=play({minutes:30});assert.equal(label(),'☾ 剧情 00:15');
+    msg.swipe_id=1;assert.equal(label(),'☾ 剧情 23:45');
+    msg.variables=[{}, {stat_data:{世界:{时间:'第3天 下午3点半'}}}];
+    assert.equal(label(),'☀ 剧情 15:30');
+    assert.equal(clockValue('25:78'),null);
+    assert.equal(clockValue('2026-01-02 00:00'),0);
+    assert.equal(currentState(ctx.chat).seconds,900);
+});
+test('actual treatment without repeating severity unlocks heavy wound recovery once',()=>{
+    const {play,get}=game();
+    play({effects:[['伤势','左肩',65]]});
+    play({hours:24,effects:[['物品','药膏',1]]});
+    assert.equal(get('伤势','左肩').value,65);
+    const care={field:'伤势',name:'左肩',treated:true};
+    play({effects:[care]});assert.ok(get('伤势','左肩').treated);
+    play({hours:6,effects:[care]});play({hours:6});
+    assert.equal(get('伤势','左肩').value,64);
+});
 
 const profile=()=>({rpgMode:'plus',rpgPages:['profile','storage','party'],autoGrowth:false});
 const floor=()=>({token:'0123456789abcdee',dice:[1,2],events:{items:[]},reactions:{items:[]}});

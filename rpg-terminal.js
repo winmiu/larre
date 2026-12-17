@@ -1,6 +1,7 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
+import { clockLabel } from './story-clock.js';
 import { enabledRules, levelInfo, skillRank } from './rpg-rules.js';
 import {contestRule, guidance, houseRules} from './house-rules.js';
 import {characterState} from './character-stats.js';
@@ -237,6 +238,8 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         snapshot=key?ctx:null;
         const current=key && ctx?.chat ? state ?? characterState(ctx,getProfile?.()):null;
         unmatched=current?.unmatched??0;
+        const clock=root.closest('#lr-settings-dialog')?.querySelector('#lr-clock');
+        if(clock)clock.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);
         records=Object.values(current?.entries??{}).filter(isCurrent);
         render();
     }
