@@ -899,7 +899,6 @@ function updateScope() {
     const toggle = entry.toggle;
     toggle.disabled = !key;
     toggle.checked = isEnabledHere();
-    entry?.setStatus(!key ? '未选择聊天' : toggle.checked ? '探索中' : '本局未启用');
     updateRerollButton();
     renderCampaign?.();
     renderJudgeControls();
@@ -911,7 +910,7 @@ function showLimit(){
 }
 function showMode(){
     const key=chatKey();
-    root.querySelector('#lr-scope').textContent = key ? '随角色卡和当前剧情判定 · ' + modeLabel(initSettings()) : '请先打开一个聊天。';
+    root.querySelector('#lr-scope').textContent = !key?'请先打开一个聊天。':isEnabledHere()?'随角色卡和当前剧情判定 · '+modeLabel(initSettings()):'本局未启用';
     renderRunLog();
 }
 

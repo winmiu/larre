@@ -6,7 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.3.3",
+  "version": "0.3.4",
+  "release_notes": "新增版本更新提醒，点版本号可查看更新说明。人物数值入口改为带图标的小按钮。",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

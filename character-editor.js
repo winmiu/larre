@@ -151,7 +151,10 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         try{dialog.showModal();}catch{dialog.setAttribute('open','');}
         q('.lr-stats-body').scrollTop=0;
     }
-    for(const button of buttons)button.addEventListener('click',open);
+    for(const button of buttons){
+        button.insertAdjacentHTML('afterbegin','<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5h2m4 0h7m-13 6h7m4 0h2"/><circle cx="5.5" cy="5" r="2"/><circle cx="10.5" cy="11" r="2"/></svg>');
+        button.addEventListener('click',open);
+    }
     apply.addEventListener('click',async()=>{
         const current=session,context=ctx();
         if(!current || saving || busy() || profile()!==current.p)return;

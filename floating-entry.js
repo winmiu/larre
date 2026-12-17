@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.3.3';
+import {bindRelease} from './release.js';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -130,17 +130,18 @@ export function createFloatingEntry(panel, refresh) {
     dialog.id = 'lr-settings-dialog';
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
     dialog.innerHTML = `<header class="lr-banner" tabindex="0" aria-label="移动浮窗，可用方向键移动，Home 键居中" title="拖动面板，双击居中">
-        <h2 id="lr-dialog-title">larre <small>${releaseLabel.split(' ')[1]}</small></h2>
+        <div><h2 id="lr-dialog-title">larre</h2><button type="button" id="lr-version" title="查看版本更新说明" aria-label="查看版本更新说明"></button></div>
         <div class="lr-window-actions">
             <button type="button" id="lr-theme" aria-label="切换到夜间模式">☾</button>
             <button type="button" id="lr-close" aria-label="关闭 larre 面板">×</button>
         </div>
-        <span class="lr-session-state"></span>
+        <button type="button" id="lr-update" title="查看新版内容" hidden></button>
     </header>`;
     const closeButton = dialog.querySelector('#lr-close');
     const shell = panel.querySelector('.lr-shell');
     const restorePosition = movableWindow(dialog, dialog.querySelector('header'));
     dialog.append(panel);
+    const releases=bindRelease(dialog,panel);
     function open() {
         if (dialog.hasAttribute('open')) return;
         mount();
@@ -154,6 +155,7 @@ export function createFloatingEntry(panel, refresh) {
             dialog.setAttribute('open','');
         }
         refresh();
+        releases.check();
         restorePosition();
         closeButton.focus({preventScroll:true});
     }
@@ -194,6 +196,6 @@ export function createFloatingEntry(panel, refresh) {
     new MutationObserver(()=>{
         if(!menu.isConnected || !dialog.isConnected || !ball.isConnected) mount();
     }).observe(document.body,{childList:true,subtree:true});
-    const status = dialog.querySelector('.lr-session-state');
-    return {menu,toggle,ball,ballToggle,open,close,setStatus(text){status.textContent=text;}};
+    dialog.addEventListener('close',releases.collapse);
+    return {menu,toggle,ball,ballToggle,open,close};
 }
