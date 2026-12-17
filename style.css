@@ -421,6 +421,13 @@
 #lr-stats[data-lr-theme] details { border-color:var(--lr-edge); }
 #lr-stats[data-lr-theme] input:invalid { border-color:var(--lr-error); }
 #lr-settings-dialog[data-lr-theme] .lr-log-error { color:var(--lr-error) !important; }
+#larre-root .lr-person table { table-layout:fixed; border-collapse:collapse; width:100%; font-size:.95em; }
+#larre-root .lr-person td { padding:6px 8px; overflow-wrap:anywhere; vertical-align:top; }
+#larre-root .lr-person td:first-child { width:44%; }
+#larre-root .lr-person td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+#larre-root .lr-person tr:nth-child(odd) { background:var(--lr-control); }
+#lr-settings-dialog #larre-root .lr-person[data-sheet="伤势与异常"] summary { color:var(--lr-error) !important; }
+#larre-root .lr-app-detail h4 { margin:10px 0 6px; }
 @media(max-width:600px) {
   #lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-app-grid button,.lr-record-table tr) { background:var(--lr-control); }
 }

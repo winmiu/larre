@@ -43,7 +43,9 @@ const meterTypes = {
     好感度:'relationships',恨意值:'relationships',信任度:'relationships',好感原因:'relationships',在场:'companion',
     姓名:'protagonist_status',身份备注:'protagonist_status',职业:'protagonist_status',地点:'world_status',
     天气:'world_status',时间:'world_status',事项:'quests',声望:'faction_reputation',
-    体能:'protagonist_status',压力:'survival',卫生:'survival',耐久:'equipment'
+    体能:'protagonist_status',压力:'survival',卫生:'survival',耐久:'equipment',
+    疲劳:'survival',水分:'survival',饱食:'survival',伤势:'survival',伤口:'survival',流血:'survival',疼痛:'survival',
+    状态:'survival',关系:'relationships',信任:'relationships',物品:'inventory',背包:'inventory',物品栏:'inventory',仓储:'warehouse'
 };
 export function nativeMeters(ctx,selected) {
     let data;
@@ -60,7 +62,9 @@ export function nativeMeters(ctx,selected) {
         if (!object || typeof object !== 'object' || path.length>6) return;
         for (const [k,value] of Object.entries(object)) {
             if (value && typeof value==='object') { visit(value,[...path,k]); continue; }
-            const sheet = Object.hasOwn(meterTypes,k) && meterTypes[k];
+            const parent=path.at(-1);
+            const container=['物品','背包','物品栏','仓储','伤口','伤势','状态','关系'].includes(parent)?parent:null;
+            const sheet = container?meterTypes[container]:Object.hasOwn(meterTypes,k) && meterTypes[k];
             if (!sheet || (selected && !selected.includes(sheetPage(sheet))) || value == null || value === '' || !['string','boolean','number'].includes(typeof value)) continue;
             const rows = result.get(sheet) ?? [];
             rows.push([path.join(' / '),k,typeof value==='boolean' ? (value?'是':'否') : value]);

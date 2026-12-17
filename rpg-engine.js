@@ -3,6 +3,7 @@ import {stringHash} from './reply-audit.js';
 import {poolVerdict} from './story-turn.js';
 import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
+import {activeBleeding,conditionText,severity,woundStep} from './condition.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
 const bounded = (n, min, max) => Math.min(max, Math.max(min,n));
@@ -20,7 +21,7 @@ function word(v, max=64) {
  return v.trim();
 }
 const keyOf=(who,field,name)=>JSON.stringify([who,field,name]);
-export function newState() {return {head:'start', entries:{}, seconds:0};}
+export function newState() {return {head:'start', entries:{}, seconds:0,rest:0};}
 export function currentState(chat, end=chat.length, history) {
  const state=newState();
  let player=null;
@@ -30,9 +31,19 @@ export function currentState(chat, end=chat.length, history) {
   if(!msg || msg.is_system) continue;
   const alt=msg.swipe_info?.[msg.swipe_id]?.extra;
   const receipt=(alt && Object.hasOwn(alt,RECEIPT) ? alt : msg.extra)?.[RECEIPT];
-  if(!receipt || receipt.base!==state.head || receipt.text!==stringHash(String(player?.mes??'')) || receipt.body!==stringHash(String(msg.mes??''))) continue;
-  for(const change of receipt.changes) state.entries[keyOf(change.who,change.field,change.name)]=change;
+  if(!receipt)continue;
+  if(receipt.base!==state.head || receipt.text!==stringHash(String(player?.mes??'')) || receipt.body!==stringHash(String(msg.mes??''))){
+   state.unmatched=(state.unmatched??0)+1;
+   continue;
+  }
+  for(const change of receipt.changes){
+   let row=change;
+   if(change.field==='伤势' && severity(change.value)!=null && change.since==null)
+    row={...change,value:severity(change.value),since:state.seconds+receipt.seconds};
+   state.entries[keyOf(row.who,row.field,row.name)]=row;
+  }
   state.seconds+=receipt.seconds;
+  state.rest+=receipt.rest||0;
   state.head=receipt.id;
   if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
  }
@@ -82,9 +93,10 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   const editId=before(who,field,name)?.editId;
   if(editId)next.editId=editId;
   changes.set(keyOf(who,field,name),next);
+  return next;
  }
  const readonly=(f,n,who)=>!before(who,f,n)?.editId && !(f==='技能经验' && before(who,'技能',n)?.editId) &&
-  (readOnly.includes(f)||readOnly.includes(n));
+  (readOnly.includes(f)||(!['物品','仓储','伤势','流血','疼痛','状态','关系','信任','同伴','档案'].includes(f)&&readOnly.includes(n)));
  const awards=new Map();
  function earn(who,field,name) {
   if(!fields.has(field) || readonly(field,name,who))return;
@@ -99,6 +111,9 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
  }
  const checks=[...plan.checks];
  const seconds=gameNumber(plan.seconds??0);
+ const now=state.seconds+seconds;
+ const rest=plan.rest===true?seconds:0;
+ const rested=(state.rest??0)+rest;
  const badTime=!Number.isFinite(seconds)||seconds<0||seconds>31536000;
  if(plan.exploration && groups.has('encounter')){
   if(badTime)throw Error('探索所需的经过时间 seconds 应在 0～31536000 秒之间');
@@ -205,7 +220,7 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name,who)){notes.push(name+'由原卡记录');continue;}
   let value;
-  const textSet=e.op==='set' && ['档案','状态','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
+  const textSet=e.op==='set' && ['档案','状态','伤势','流血','疼痛','同伴','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
   if(e.op==='note' || textSet){if(ranges[field] || ['经验','技能经验','仓储','燃料','人手','物品','行动时刻'].includes(field))throw Error(at+'「'+field+'/'+name+'」需要数值');value=word(e.value,150);}
   else if(e.op==='add' || e.op==='set'){
    const old=before(who,field,name)?.value??0;
@@ -220,7 +235,26 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   }else throw Error('未知记录操作');
   const previous=before(who,field,name)?.value??0;
   if(field==='技能' && value%2)throw Error(at+' 技能加值须为0、2、4、6或8');
-  record(who,field,name,value,reason);
+  const prior=before(who,field,name);
+  if(field==='伤势'){
+   const old=severity(prior?.value),next=severity(value);
+   if(typeof value==='number' && next==null)throw Error(at+' 伤势请用 0～100');
+   // A model describing the same wound cannot reset its recovery clock each floor.
+   if(prior && old==null && next===0){notes.push(name+' · 未知伤情，未直接清除');continue;}
+   if(prior && old>0 && (next==null || next<=old)){
+    if(e.treated===true && !prior.treated)Object.assign(record(who,field,name,old,reason),{treated:true,since:now,step:prior.step||woundStep(old)});
+    else if(next!==old)notes.push(name+' · 保留原伤势，按剧情时间恢复');
+    continue;
+   }
+   if(next===0 && !prior)continue;
+   const wound=record(who,field,name,value,reason);
+   if(next>0)Object.assign(wound,{treated:e.treated===true,since:now,step:woundStep(next)});
+  }else {
+   const entry=record(who,field,name,value,reason);
+   if(field==='状态' && e.duration!=null)entry.until=now+whole(e.duration,1,31536000,at+' 状态持续秒数');
+   if(['流血','疼痛'].includes(field))entry.since=now;
+   if(['疲劳','压力','体能'].includes(field))entry.rested=rested;
+  }
   if(field==='经验'){const info=levelInfo(value);notes.push(who+' 等级 '+info.level+' · 本级经验 '+info.xp+' · 累计可分配属性点 '+info.points);}
   if(field==='技能经验'){notes.push(who+' '+name+' 熟练加值 +'+Math.max(before(who,'技能',name)?.value??0,skillRank(value)));}
   if(field==='声望') {
@@ -296,7 +330,39 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   notes.push(poolVerdict(pools[key],[label,pick.adjust||'0','*',basis],true));
  }
  // Timers are ordinary branch-local ledger entries, so a swipe rolls them back too.
- const now=state.seconds+seconds;
+ // Only prior entries accrue elapsed time. Never apply a second delta when the
+ // plan already changed the same resource, or retroactively heal a new injury.
+ const rows=Object.values({...state.entries,...Object.fromEntries(changes)});
+ const bleeding=new Set(rows.filter(activeBleeding).map(e=>e.who));
+ const stopped=new Map();
+ for(const e of rows)if(e.field==='流血')stopped.set(e.who,Math.max(stopped.get(e.who)||0,e.since||0));
+ for(const [key,row] of Object.entries(state.entries)){
+  const {who,field,name,value}=row;
+  if(changes.has(key)||readonly(field,name,who))continue;
+  if(field==='状态' && row.until!=null && row.until<=now)record(who,field,name,'已解除','持续时间结束');
+  if(!Number.isFinite(value))continue;
+  if(field==='伤势' && value>0 && value<=100){
+   if(bleeding.has(who) || (value>50 && !row.treated))continue;
+   const step=row.step||woundStep(value);
+   const since=Math.max(row.since??state.seconds,stopped.get(who)||0);
+   const amount=Math.min(value,Math.floor((now-since)/step));
+   if(amount>0){
+    const updated=record(who,field,name,value-amount,amount===value?'按伤情逐步愈合':'剧情时间恢复 −'+amount);
+    Object.assign(updated,{since:since+amount*step,step,treated:!!row.treated});
+   }
+  }
+  if(field==='疼痛' && value>0 && !bleeding.has(who)){
+   const since=Math.max(row.since??state.seconds,stopped.get(who)||0);
+   const n=Math.min(value,Math.floor((now-since)/14400));
+   if(n>0)record(who,field,name,value-n,'疼痛逐渐缓解').since=since+n*14400;
+  }
+  if(rest && who===(state.player||'玩家') && ['疲劳','压力','体能'].includes(field)){
+   const start=row.rested??(state.rest??0),hours=Math.floor((rested-start)/3600);
+   const rate={疲劳:-2,压力:-1,体能:2}[field];
+   const after=bounded(value+hours*rate,0,field==='体能'?Math.max(100,value):1000);
+   if(hours>0 && after!==value)record(who,field,name,after,'休息恢复').rested=start+hours*3600;
+  }
+ }
  if(plan.timers!==undefined && (!Array.isArray(plan.timers)||plan.timers.length>8))throw Error('计时事项格式无效');
  for(const timer of plan.timers??[]){
   if(!condition(timer.when,rolls))continue;
@@ -312,18 +378,18 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
    notes.push(c.who+' · '+c.name+' 已到期：'+c.reason);
   }
  }
- return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10};
+ return {rolls,counts:rollCounts([...rolls,...extraRolls],used),changes:[...changes.values()],notes,seconds:Math.round(seconds*10)/10,rest};
 }
 export function describeTurn(r) {
  const rows=r.rolls.map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
- const lines=[...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+c.value+'（'+c.reason+'）'),...r.notes];
+ const lines=[...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+conditionText(c)+'（'+c.reason+'）'),...r.notes];
  if(!rows.length && r.seconds) lines.push('剧情经过 '+r.seconds+' 秒。');
  return lines.join('\n') || '本楼没有检定记录。';
 }
 export function attachReceipt(msg,turn) {
  if(!msg?.mes?.trim())return false;
  const summary=turn.rolls.filter(r=>!r.skipped).map(r=>r.name+' · '+(r.detail || (r.success?'成功':'失败'))).concat(turn.notes).join('；');
- const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds,summary};
+ const receipt={id:turn.id,base:turn.base,text:turn.text,body:stringHash(msg.mes),changes:turn.changes,seconds:turn.seconds,rest:turn.rest||0,summary};
  msg.extra??={};msg.extra[RECEIPT]=receipt;
  const info=msg.swipe_info?.[msg.swipe_id];if(info){info.extra??={};info.extra[RECEIPT]=receipt;}
  return true;

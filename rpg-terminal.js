@@ -4,6 +4,7 @@ import { currentState } from './rpg-engine.js';
 import { enabledRules, levelInfo, skillRank } from './rpg-rules.js';
 import {contestRule, guidance, houseRules} from './house-rules.js';
 import {characterState} from './character-stats.js';
+import {isCurrent,conditionText,activeBleeding} from './condition.js';
 
 function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -42,21 +43,71 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
-export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
+function showPeople(detail,records,player) {
+    const people=new Map();
+    for(const row of records){
+        if(sheetPage(fieldSheet(row.field))!=='profile')continue;
+        if(!people.has(row.who))people.set(row.who,[]);
+        people.get(row.who).push(row);
+    }
+    const groups=[
+        ['伤势与异常',['流血','伤势','疼痛','状态']],
+        ['身体与精神',['体能','疲劳','压力','决心','饱食','水分','卫生','冷热']],
+        ['个人档案',['档案','经验','家庭','照护','日程','妊娠']],
+        ['基础属性',['属性']]
+    ];
+    for(const [who,rows] of [...people].sort(([a],[b])=>Number(b===player)-Number(a===player))){
+        const heading=node('h4',who);
+        detail.append(heading);
+        const bleeding=rows.some(activeBleeding);
+        for(const [label,fields] of groups){
+            const items=rows.filter(r=>fields.includes(r.field)).sort((a,b)=>fields.indexOf(a.field)-fields.indexOf(b.field));
+            if(!items.length)continue;
+            const block=node('details',null,'lr-sheet-group lr-person');
+            block.dataset.sheet=label;block.open=label!=='基础属性';
+            block.append(node('summary',label+' · '+items.length));
+            const list=node('table');
+            const body=list.createTBody();
+            for(const e of items){
+                const tr=body.insertRow();
+                tr.insertCell().textContent=e.field===e.name || ['属性','档案'].includes(e.field)?e.name:e.field+' · '+e.name;
+                let value=conditionText(e);
+                if(e.field==='经验')value+=' XP · 等级 '+levelInfo(e.value).level;
+                if(e.field==='伤势' && bleeding)value+=' · 流血中，暂停恢复';
+                tr.insertCell().textContent=value;
+                tr.title=e.reason||'';
+            }
+            block.append(list);detail.append(block);
+        }
+    }
+}
+
+export function setupTerminal(root, getContext, getKey, getPages, getProfile, refreshPanel) {
     const home = root.querySelector('#lr-home');
     const grid = node('div',null,'lr-app-grid');
     const detail = node('div',null,'lr-app-detail');
     const top = node('div',null,'lr-terminal-tools');
     const summary = node('span');
     const back = control('‹ 全部功能',()=>choose(null),'lr-btn');
-    const reload = control('刷新资料',()=>sync(true),'lr-btn');
+    const reload = control('刷新资料',()=>{
+        const p=getProfile?.(),ctx=getContext();
+        if(!p || !getKey())return;
+        if(p.rpgMode==='plus' && getPages().length){
+            p.reconcile=Date.now();
+            ctx.saveSettingsDebounced?.();
+        }
+        sync(true);
+        refreshPanel?.();
+    },'lr-btn');
+    const feedback=node('small',null,'lr-help');
+    feedback.setAttribute('role','status');
     const filter = node('input',null,'lr-sheet-search');
     filter.type='search'; filter.placeholder='搜索本页资料'; filter.setAttribute('aria-label',filter.placeholder);
     const matches = node('small',null,'lr-help'); matches.setAttribute('role','status');
     filter.addEventListener('input',filterRows);
-    top.append(back,summary,home.querySelector('.lr-edit-stats'),reload); home.append(top,grid,filter,matches,detail);
+    top.append(back,summary,home.querySelector('.lr-edit-stats'),reload); home.append(top,feedback,grid,filter,matches,detail);
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
-    let records = [], snapshot = null, stale=false, loadedSelection='';
+    let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0;
     function filterRows() {
         const query=filter.hidden ? '' : filter.value.trim().toLocaleLowerCase();
         let total=0;
@@ -90,6 +141,10 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
     }
     function render() {
         const selected=getPages();
+        const profile=getProfile?.();
+        feedback.textContent=profile?.reconcile && profile.rpgMode==='plus'?
+            '已重读当前分支。'+(unmatched?'有 '+unmatched+' 条结算与当前正文或分支不符，已跳过。':'')+'下次新判定将核对近期剧情，补记缺项。':'';
+        feedback.hidden=!feedback.textContent;
         if(active && !selected.includes(active)){active=null;filter.value='';}
         for(const button of grid.children)button.hidden=!selected.includes(button.dataset.app);
         grid.hidden = !!active; detail.hidden = back.hidden = !active;
@@ -109,13 +164,15 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
             const ctx = snapshot;
             const character = ctx.characters?.[ctx.characterId]?.name || ctx.name2;
             if (ctx.name1 || character) detail.append(node('p',[ctx.name1 && '玩家 · '+ctx.name1,character && '角色 · '+character].filter(Boolean).join('　'),'lr-help'));
+            showPeople(detail,records,ctx.name1||'玩家');
         }
         for (const [,id,name] of sheets.filter(([page])=>page===active)) {
             const native = tables.get(id) ?? [];
             const publicRows = meters.get(id) ?? [];
             const history = [];
             if (id==='3NoMc1wI' && snapshot?.chat) currentState(snapshot.chat,snapshot.chat.length,history);
-            const ledger = records.filter(e=>fieldSheet(e.field)===id);
+            const ledger = active==='profile'?[]:records.filter(e=>fieldSheet(e.field)===id);
+            if(active==='profile' && !native.length && !publicRows.length)continue;
             const block = node('details',null,'lr-sheet-group');
             block.dataset.sheet=id;
             const count = ledger.length + publicRows.length + history.length + native.reduce((a,b)=>a+b.rows.length,0);
@@ -138,7 +195,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
             if (!count) block.append(node('p','本卡资料或本局结算出现相关记录后会显示在这里。','lr-help'));
             detail.append(block);
         }
-        const profile=getProfile?.();
+        if(!detail.querySelector('[data-sheet]'))detail.append(node('p','本局尚无资料。跑团新楼结算后会在这里显示。','lr-help'));
         const house=houseRules(profile?.houseRules), groups=enabledRules(profile?.rpgFlags);
         const entries=guide.filter(([page,id])=>page===active && groups.some(group=>group.id===id));
         const rules = node('details',null,'lr-sheet-group'); rules.append(node('summary','本局判定规则'));
@@ -147,7 +204,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
                 (house.natural?'自然 20 必成、1 必败。':'自然 1 和 20 也按总值判定。')));
         for(const id of new Set(entries.map(row=>row[1])))rules.append(node('p',house.guidance[id]??guidance[id]));
         if(house.note)rules.append(node('p',house.note));
-        rules.append(node('small','在「玩法与设置 → 规则管理」中修改。已掷骰的楼层沿用原规则。','lr-help'));
+        rules.append(node('small','在「玩法与设置 → 规则与方案」中修改。已掷骰的楼层沿用原规则。','lr-help'));
         detail.append(rules);
         const reference=node('details',null,'lr-sheet-group');
         reference.append(node('summary','原版玩法参考'));
@@ -164,6 +221,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
         const serial = ++revision;
         if (nextKey !== key) { active = null; filter.value=''; records = []; tables = new Map(); }
         key = nextKey; snapshot = key ? ctx : null; partial = false; pending = Boolean(key);
+        if(force && key)records=Object.values(characterState(ctx,getProfile?.()).entries).filter(isCurrent);
         render();
         if (!key) return;
         try {
@@ -176,7 +234,10 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile) {
     function refresh(state) {
         if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
         const ctx = getContext();
-        records = key && ctx?.chat ? Object.values((state ?? characterState(ctx,getProfile?.())).entries) : [];
+        snapshot=key?ctx:null;
+        const current=key && ctx?.chat ? state ?? characterState(ctx,getProfile?.()):null;
+        unmatched=current?.unmatched??0;
+        records=Object.values(current?.entries??{}).filter(isCurrent);
         render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});

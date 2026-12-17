@@ -49,6 +49,7 @@ function planStats(ctx,p,actor,patch) {
     if(!patch.length)throw Error('还没有修改数值。');
     const previous=readStats(ctx,p), revision=(previous?.revision??0)+1;
     const rows=new Map((previous?.rows??[]).map(row=>[keyOf(row),row]));
+    const rested=currentState(ctx.chat).rest;
     const pages=new Set(selectedPages(p)),flags={...p.rpgFlags},seen=new Set();
     for(const {field,name,value} of patch) {
         if(!statFields.has(field) || !validName(name))throw Error('请检查项目名称，最多 64 个字。');
@@ -56,6 +57,7 @@ function planStats(ctx,p,actor,patch) {
         if(!Number.isInteger(value) || value<lo || value>hi || (field==='技能' && value%2))
             throw Error(name+' 应为 '+lo+'～'+hi+' 的整数'+(field==='技能'?'，熟练只用偶数':'')+'。');
         const row={who,field,name:name.trim(),value,reason:'手动调整',editId:revision};
+        if(['体能','疲劳','压力'].includes(field))row.rested=rested;
         const key=keyOf(row);
         if(seen.has(key))throw Error('项目重名，请检查「'+row.name+'」。');
         seen.add(key);rows.set(key,row);

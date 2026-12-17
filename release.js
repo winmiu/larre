@@ -1,6 +1,7 @@
-export const installed = {version:'0.3.4', notes:'新增版本更新提醒，点版本号可查看更新说明。人物数值入口改为带图标的小按钮。'};
+export const installed = {version:'0.3.5', notes:'修复档案刷新，补查近期物品和关系变化。伤势按轻重逐步恢复，休息缓解疲劳和压力，个人档案按人物和状态分组。'};
 const history=[
     installed,
+    {version:'0.3.4',notes:'新增版本更新提醒，点版本号可查看更新说明。人物数值入口改为带图标的小按钮。'},
     {version:'0.3.3',notes:'新增日间和夜间模式，主面板和人物窗口同步切换。'},
     {version:'0.3.2',notes:'优化手机上的独立裁判面板，玩法设置按用途折叠。'},
     {version:'0.3.1',notes:'可在人物数值中关闭本局全员自动成长。'},

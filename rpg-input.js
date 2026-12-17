@@ -3,6 +3,7 @@ import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
 import {isStat,statHint} from './character-stats.js';
 import {playerName} from './rpg-dossier.js';
+import {normalizeEffect,duration,isCurrent} from './condition.js';
 
 // A cue can fill a missing attribute if it exists on this actor's sheet.
 // A preview uses the first face without consuming it.
@@ -84,13 +85,14 @@ function poolHint(turn,kind,inline) {
 // Prefer relevant facts and the player's ability scores. Never serialize whole receipts,
 // card-owned state trees, storage credentials, or another card's ledger.
 function stateHints(scope,state,facts,hints) {
-    const rank=e=>Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
+    const rank=e=>Number(['伤势','流血','疼痛','状态'].includes(e.field))*12+Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
         Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
-    const entries=Object.values(state.entries).filter(e=>!isStat(e)).sort((a,b)=>rank(b)-rank(a));
+    const entries=Object.values(state.entries).filter(e=>!isStat(e) && isCurrent(e)).sort((a,b)=>rank(b)-rank(a));
     const rows=[];
     let size=0;
     for(const e of entries) {
-        const row=[e.who,e.field,e.name,e.value], n=JSON.stringify(row).length;
+        const row=[e.who,e.field,e.name,e.value];if(e.treated)row.push('已处理');
+        const n=JSON.stringify(row).length;
         if(size+n>480)continue;
         rows.push(row);size+=n;
         if(rows.length===14)break;
@@ -130,11 +132,14 @@ function extras(scope,hints,turn,inline) {
     return lines.filter(Boolean);
 }
 
-export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview}) {
+export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview,reconcile}) {
     const {house,ids}=scope,inline=!!dice;
     const labels=pages.filter(([id])=>ids.includes(id)).map(([id,label])=>id+'='+label);
     const sample={goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute};
     const example=JSON.stringify({checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
+    const tracked=['档案','伤势','状态','疼痛','流血','物品','关系','信任'].filter(scope.allowsField);
+    const health=scope.allowsField('伤势') && (reconcile || /伤|病|血|疼|痛|疗|药|休息|睡|包扎|战斗|交锋/.test(hints.text) ||
+        Object.values(state.entries).some(e=>['伤势','流血','疼痛'].includes(e.field)&&isCurrent(e)));
     const contest=hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
     const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);
@@ -152,15 +157,21 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
             (Object.values(state.entries).some(e=>e.field==='属性' && e.who!==state.player)?
                 '对手有数值则填opponent人名、opponentAttribute、可选opponentSkill，按相同公式代替opponentMod。':''):'',
         contest || house.actorWinsTies ? contestRule(house):'',
-        '账本限'+labels.join('、')+'。有变化才附effects:[{field,name,op,value}]、seconds。op=add/set数字或note文字。'+
+        '账本限'+labels.join('、')+'。每楼含免检必核对'+tracked.join('/')+'，填剧情经过秒数seconds和实际变化effects。'+
+            '每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
             (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
+        scope.allowsField('物品')?'如["物品","信","+1"]，耗尽填0。':'',
+        scope.allowsField('关系')?'关系用对方名，记好感或称谓。':'',
+        health?'伤势以部位+伤型命名，轻1–20中21–50重51–80危81–100，处理填treated:true。按原伤续写，恢复由本机算。限时状态填duration秒。':'',
+        scope.allowsField('疲劳')?'玩家休息填rest:true。':'',
+        reconcile?'补查近期已落实但漏记的现况，另填snapshot:[[字段,名称,现值,持有人可省]]，只补缺项，不重放旧增减。无缺填snapshot:[]。':'',
         special || fields.length?'when=±序号依前项成/败，未触发不耗骰。':'',
         ...extras(scope,hints,turn,inline),
         stateHints(scope,state,facts,hints),enroll,
         inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条，按实际目标和条件填：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
-            ' 免检改用skip写原因。'
+            ' 免检用skip写原因，仍须附时间与变化。'
     ];
     return lines.filter(Boolean).join('\n');
 }
@@ -193,12 +204,11 @@ export function readPlan(raw,scope,preview) {
         const {expected,...check}=plan;
         plan={...plan,checks:[check],expected:Array.isArray(expected)?expected:expected===undefined?undefined:[expected]};
     }
-    if(!Object.hasOwn(plan,'checks') && !['effects','seconds','skip','dossier','training','exploration','search','actions','timers','events','reactions'].some(k=>Object.hasOwn(plan,k)))
+    if(!Object.hasOwn(plan,'checks') && !['effects','snapshot','seconds','hours','minutes','skip','dossier','training','exploration','search','actions','timers','events','reactions'].some(k=>Object.hasOwn(plan,k)))
         throw Error('隐藏记录缺少检定列表 checks 或免检原因 skip');
     const checks=plan.checks===undefined?[]:plan.checks, effects=plan.effects===undefined?[]:plan.effects;
     if (!Array.isArray(checks) || !Array.isArray(effects))throw Error('checks 和 effects 应为列表');
     if (checks.length && plan.skip) throw Error('同一楼不能同时声明检定和整楼免检');
     if (plan.skip!=null && (typeof plan.skip!=='string' || !plan.skip.trim() || plan.skip.length>100 || /[<>\r\n]/.test(plan.skip))) throw Error('请用短句填写免检原因 skip');
-    return {...plan,checks:checks.map((c,i)=>normalizeCheck(c,scope,i)),effects:effects.map(e=>
-        !e || typeof e!=='object'?e:{...e,who:e.who??'玩家',reason:e.reason||'本楼已发生的变化'})};
+    return {...plan,seconds:duration(plan),checks:checks.map((c,i)=>normalizeCheck(c,scope,i)),effects:effects.map(normalizeEffect)};
 }

@@ -4,8 +4,9 @@ import {floorDice} from './scene-check.js';
 import {describeTurn, settle, stateBefore, playerIndex} from './rpg-engine.js';
 import {stringHash} from './reply-audit.js';
 import {requestJudgeText} from './profile-judge.js';
-import {dossierFor, dossierPrompt, knownScores} from './rpg-dossier.js';
+import {dossierFor, dossierPrompt, knownScores,playerName} from './rpg-dossier.js';
 import {characterState,statHint} from './character-stats.js';
+import {normalizeEffect,elapsedFrom,isCurrent,conditionText} from './condition.js';
 
 function clip(v,n=550){return typeof v==='string'?v.trim().slice(0,n):'';}
 export function cardFields(ctx){
@@ -67,7 +68,11 @@ function cardMeters(ctx,index){
  for(const m of vars){const v=m.variables?.[m.swipe_id??0]??m.variables;discover(v?.stat_data??m.extra?.stat_data);}
  discover(ctx.chatMetadata?.variables?.stat_data);
  if([...owned].some(k=>/好感度|恨意值/.test(k)))owned.add('关系');
- return {owned:[...owned].slice(0,250),meters:Object.fromEntries([...visibleMeters].slice(0,80))};
+ // Public meters are read-only. Their names cannot reserve an entire category
+ // for unrelated characters or suppress local inventory changes.
+ const local=new Set(['档案','伤势','流血','疼痛','状态','物品','仓储','关系','信任','同伴','承诺','人情']);
+ return {owned:[...owned].slice(0,250),protectedFields:[...owned].filter(k=>!local.has(k)).slice(0,250),
+    meters:Object.fromEntries([...visibleMeters].slice(0,80))};
 }
 
 function frameFor(ctx,turn,profile) {
@@ -76,7 +81,7 @@ function frameFor(ctx,turn,profile) {
     const index=playerIndex(ctx);
     const message=String(ctx.chat[index]?.mes??''), text=stringHash(message);
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
-    return {state,scope,text,index,dossier,limit:floorDice(turn).length,hints:sceneHints(scope,message)};
+    return {state,scope,text,index,dossier,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints:sceneHints(scope,message)};
 }
 
 export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signal,random,log) {
@@ -91,11 +96,15 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
     const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:data}],signal,Math.min(2800,768+frame.limit*100));
     signal.throwIfAborted();
     const plan=readPlan(response,frame.scope);
-    return resolve(turn,{...frame,owned:facts.owned},plan,{random},true);
+    return resolve(turn,{...frame,owned:facts.protectedFields},plan,{random},true);
 }
 
 function campaignReceipt(turn,state,text,outcome,scope) {
     const visible={...outcome,rolls:outcome.rolls.filter(r=>!r.outOfScope)};
+    const ongoing=Object.values(state.entries).filter(e=>['伤势','流血','疼痛','状态'].includes(e.field) && isCurrent(e)
+        && !outcome.changes.some(c=>c.who===e.who && c.field===e.field && c.name===e.name));
+    if(ongoing.length)visible.ongoing=ongoing.sort((a,b)=>Number(b.field==='伤势')-Number(a.field==='伤势'))
+        .slice(0,6).map(e=>[e.who,e.field,e.name,conditionText(e)].join('·')).join('，').slice(0,220);
     return {...visible,id:stringHash(JSON.stringify([turn.token,state.head,text,scope.key,visible])),base:state.head,text,scope:scope.key};
 }
 
@@ -122,7 +131,7 @@ export function prepareInline(ctx,turn,profile,random) {
         preview=settle(plan,{state,scope,limit,rollDie:()=>dice[20][0]}).rolls[0];
     }
     const prompt=campaignInstructions({...frame,turn,facts,dice,enroll,preview});
-    return {...frame,prompt,dice,owned:facts.owned,enrollment,known,random,preview,proposal};
+    return {...frame,prompt,dice,owned:facts.protectedFields,enrollment,known,random,preview,proposal};
 }
 
 function checkReports(plan,rolls) {
@@ -147,6 +156,21 @@ function checkReports(plan,rolls) {
 function resolve(turn,frame,plan,source,keepChecks) {
     const {state,scope,text,owned,limit}=frame;
     plan={...plan,checks:plan.checks.map(c=>resolveNames(c,state,frame.hints,plan.checks.length===1))};
+    const elapsed=elapsedFrom(frame.hints.text);
+    if(elapsed && !plan.checks.length){
+        if(plan.seconds===0)plan.seconds=elapsed.seconds;
+        plan.rest??=elapsed.rest;
+    }
+    if(frame.reconcile && Array.isArray(plan.snapshot)){
+        const key=e=>JSON.stringify([playerName(e?.who,state.player),e?.field,e?.name]);
+        const seen=new Set([...Object.keys(state.entries),...plan.effects.map(key)]);
+        for(const raw of plan.snapshot.slice(0,24)){
+            const e=normalizeEffect(raw);
+            if(!e || seen.has(key(e)) || e.op==='add' || e.when || plan.effects.length>=36 ||
+                !['档案','伤势','流血','疼痛','状态','物品','仓储','关系','信任','同伴','承诺','人情'].includes(e.field))continue;
+            seen.add(key(e));plan.effects.push({...e,reason:'近期剧情补记'});
+        }
+    }
     let verified,checked,checkedRolls;
     const onChecks=(counts,rolls)=>{checked=counts;checkedRolls=rolls;};
     const onResolved=(counts,rolls)=>{
@@ -163,6 +187,10 @@ function resolve(turn,frame,plan,source,keepChecks) {
                 throw Error('本楼有明确尝试，模型未交检定或免检原因，未锁定空结果');
             else if(!outcome.changes.length && !outcome.notes.length)
                 outcome.notes.push('模型未列出检定'+(outcome.seconds?'，仅记录时间':'')+'，未说明原因。');
+        }
+        if(frame.reconcile){
+            outcome.reconciled=frame.reconcile;
+            outcome.notes.push(Array.isArray(plan.snapshot)?'核对近期剧情 · 补记 '+outcome.changes.filter(e=>e.reason==='近期剧情补记').length+' 项。':'模型未返回近期补记清单，仅处理本楼变化。');
         }
         return campaignReceipt(turn,state,text,outcome,scope);
     } catch(error) {
@@ -194,5 +222,6 @@ export function settleInline(turn,frame,record,keepChecks=false) {
 export function narration(c) {
     const clock=c.seconds && c.rolls.length?'经过 '+c.seconds+' 秒。':'';
     const visible=c.ledgerIssue?{...c,notes:[]}:c;
-    return '【larre · 本楼已结算】\n'+describeTurn(visible)+'\n'+clock+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
+    const ongoing=c.ongoing?'仍持续：'+c.ongoing+'。\n':'';
+    return '【larre · 本楼已结算】\n'+ongoing+describeTurn(visible)+'\n'+clock+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
 }

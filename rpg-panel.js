@@ -8,6 +8,7 @@ import {campaignScope} from './rpg-scope.js';
 import {dossierFor, queueDossier} from './rpg-dossier.js';
 import {characterState} from './character-stats.js';
 import {bindStats} from './character-editor.js';
+import {conditionText,isCurrent} from './condition.js';
 import {classicCounts, reportText, reportPoolText, rollCounts} from './dice-report.js';
 
 function bindTabs(root, showLog) {
@@ -225,8 +226,11 @@ export function setupCampaignPanel(root, handlers) {
         const state = characterState(context,p);
         refreshTerminal(state);
         const scope=campaignScope(p);
-        const entries = Object.values(state.entries).filter(e=>scope.allowsField(e.field));
-        sheet.textContent = entries.length ? entries.map(e => e.who + ' · ' + e.field + ' / ' + e.name + '　' + e.value).join('\n') : '这局还没有记录。';
+        const entries = Object.values(state.entries).filter(e=>scope.allowsField(e.field)&&isCurrent(e));
+        sheet.textContent=pages.map(([id,title])=>{
+            const lines=entries.filter(e=>fieldPage(e.field)===id).map(e=>e.who+' · '+(e.name===e.field?'':e.field+' / ')+e.name+'　'+conditionText(e));
+            return lines.length?'【'+title+'】\n'+lines.join('\n'):'';
+        }).filter(Boolean).join('\n\n')||'这局还没有记录。';
         elapsed.textContent = selected.includes('world') ? '已过剧情时间 ' + state.seconds + ' 秒' : '';
         const campaign = floor?.campaign;
         const player = context.chat[playerIndex(context)];

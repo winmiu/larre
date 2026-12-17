@@ -184,6 +184,7 @@ function profileFor(cfg, key = chatKey()) {
     if (!cfg.chatProfiles || typeof cfg.chatProfiles !== 'object') cfg.chatProfiles = {};
     if (!cfg.chatProfiles[key]) {
         cfg.chatProfiles[key] = {
+            rpgPages:['profile','storage','party'],
             activePreset: cfg.activePreset || 'balanced',
             events: clone(cfg.events || rowsFromPreset(BUILT_INS.balanced.events)),
             reactions: clone(cfg.reactions || rowsFromPreset(BUILT_INS.balanced.reactions)),
@@ -372,6 +373,12 @@ function generationEnded() {
     }, 3000);
 }
 
+function finishReconcile(receipt,key){
+    if(!receipt?.reconciled)return;
+    const profile=profileFor(initSettings(),key);
+    if(profile.reconcile===receipt.reconciled){delete profile.reconcile;persist();}
+}
+
 function saveDiceReport(msg, report) {
     report.body=stringHash(msg.mes??'');
     report.settled=!!report.counts && !report.reason;
@@ -415,6 +422,7 @@ function receiveInline(ctx, msg, id, pending) {
         }
         const receipt = settleInline(turn, inline, record, true);
         attachReceipt(msg, receipt);
+        finishReconcile(receipt,pending.key);
         turn.campaign = receipt;
         delete turn.campaignIssue;
         pending.report.counts=receipt.counts;
@@ -449,6 +457,7 @@ function receiveVerdict(id, type) {
     if (pending.campaign) {
         finishPending();
         if (attachReceipt(msg,pending.campaign)) {
+            finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
             pending.log(pending.campaign.ledgerIssue || '本楼结算已记入当前剧情分支。',pending.campaign.ledgerIssue?'notice':'info');
@@ -1102,7 +1111,7 @@ function buildUI() {
         persist(); updateScope();
     });
     terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null),
-        ()=>chatKey() ? profileFor(initSettings()) : null);
+        ()=>chatKey() ? profileFor(initSettings()) : null,()=>renderCampaign?.());
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         settings:initSettings,refreshWeights:renderRows,refreshRules:terminal.refresh,
         refreshTerminal:terminal.refresh,
