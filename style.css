@@ -341,3 +341,72 @@
   #larre-root .lr-wide-table { max-width:100%; overflow-x:auto; }
   #larre-root .lr-wide-table :is(th,td) { min-width:7em; max-width:18em; padding:8px; overflow-wrap:anywhere; }
 }
+
+/* Both windows sit directly on the host page. Keep theme overrides local. */
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] {
+  --lr-paper:#f3ebf1; --lr-ink:#30202f; --lr-note:#60495e; --lr-highlight:#762955;
+  --lr-control:#fffafd; --lr-tint:#e9dce6; --lr-edge:#b4a0b0; --lr-action:#733858;
+  --lr-on-action:white; --lr-wash:#e6d8e5; --lr-error:#a1223f;
+  color-scheme:light;
+  background:var(--lr-paper) !important; backdrop-filter:none;
+}
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme="night"] {
+  --lr-paper:#231e28; --lr-ink:#fff8ff; --lr-note:#decfdf; --lr-highlight:#ffbcde;
+  --lr-control:#342c3b; --lr-tint:#3e3042; --lr-edge:#816b80; --lr-action:#f4b4d5;
+  --lr-on-action:#30182a; --lr-wash:#211824; --lr-error:#ff9eae;
+  color-scheme:dark;
+}
+#lr-settings-dialog[data-lr-theme] #larre-root {
+  --lr-accent:var(--lr-highlight); --lr-line:var(--lr-edge);
+  --SmartThemeBodyColor:var(--lr-ink); --SmartThemeBlurTintColor:var(--lr-control);
+  --SmartThemeBorderColor:var(--lr-edge);
+  scrollbar-color:var(--lr-edge) transparent;
+}
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme],
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] * {
+  color:var(--lr-ink) !important; -webkit-text-fill-color:currentColor !important; text-shadow:none !important;
+}
+#lr-settings-dialog[data-lr-theme] .lr-banner { background:var(--lr-wash); }
+#lr-settings-dialog[data-lr-theme] .lr-banner::before {
+  background-image:linear-gradient(90deg,var(--lr-wash) 4%,transparent 75%),url('./dice-rose.jpg?v=0.1.6');
+}
+#lr-settings-dialog[data-lr-theme="night"] .lr-banner::before { opacity:.55; }
+#lr-settings-dialog .lr-window-actions { display:flex; align-items:center; }
+#lr-settings-dialog[data-lr-theme] .lr-window-actions button {
+  background:radial-gradient(circle,var(--lr-paper) 0 52%,transparent 54%);
+}
+#lr-settings-dialog[data-lr-theme] .lr-session-state::before { background:var(--lr-highlight); }
+#lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-help,.lr-itemnote,.lr-sub,.lr-percent,.lr-foot small,.lr-edit-stats,.lr-group summary small),
+#lr-stats[data-lr-theme] :is(p,small,[role=status]) {
+  color:var(--lr-note) !important; opacity:1;
+}
+#lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-tabs button[aria-selected=true],.lr-app-grid i,.lr-group[open]>summary,.lr-result>*,.lr-signature,.lr-foot a),
+#lr-stats[data-lr-theme] :is(h2,summary,#lr-attributes small) { color:var(--lr-highlight) !important; }
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-group > summary::after,
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-record-table td::before { color:var(--lr-note); }
+#lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-tabs button[aria-selected=true],.lr-app-grid i),
+#lr-stats[data-lr-theme] :is(header,footer) { background:var(--lr-tint); }
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :is(input:not([type=checkbox]),select,option,textarea),
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-btn:not(.lr-edit-stats),
+#lr-stats[data-lr-theme] button {
+  background:var(--lr-control) !important; border-color:var(--lr-edge);
+}
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :is(input,textarea)::placeholder {
+  color:var(--lr-note) !important; -webkit-text-fill-color:var(--lr-note) !important; opacity:1;
+}
+#lr-settings-dialog[data-lr-theme] #larre-root :is(#lr-house-save,#lr-scheme-apply),
+#lr-stats[data-lr-theme] #lr-stat-save {
+  background:var(--lr-action) !important; color:var(--lr-on-action) !important;
+}
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-switch input:checked + span,
+#lr-stats[data-lr-theme] #lr-auto-growth:checked { background:var(--lr-action); }
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-switch input:checked + span::after,
+#lr-stats[data-lr-theme] #lr-auto-growth:checked::before { background:var(--lr-on-action); }
+#lr-settings-dialog[data-lr-theme] #larre-root input[type=checkbox] { accent-color:var(--lr-action); }
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :focus-visible { outline-color:var(--lr-highlight); }
+#lr-stats[data-lr-theme] details { border-color:var(--lr-edge); }
+#lr-stats[data-lr-theme] input:invalid { border-color:var(--lr-error); }
+#lr-settings-dialog[data-lr-theme] .lr-log-error { color:var(--lr-error) !important; }
+@media(max-width:600px) {
+  #lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-app-grid button,.lr-record-table tr) { background:var(--lr-control); }
+}

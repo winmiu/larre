@@ -1,4 +1,4 @@
-export const releaseLabel = 'larre v0.3.2';
+export const releaseLabel = 'larre v0.3.3';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -131,10 +131,13 @@ export function createFloatingEntry(panel, refresh) {
     dialog.setAttribute('aria-labelledby', 'lr-dialog-title');
     dialog.innerHTML = `<header class="lr-banner" tabindex="0" aria-label="移动浮窗，可用方向键移动，Home 键居中" title="拖动面板，双击居中">
         <h2 id="lr-dialog-title">larre <small>${releaseLabel.split(' ')[1]}</small></h2>
-        <button type="button" aria-label="关闭 larre 面板">×</button>
+        <div class="lr-window-actions">
+            <button type="button" id="lr-theme" aria-label="切换到夜间模式">☾</button>
+            <button type="button" id="lr-close" aria-label="关闭 larre 面板">×</button>
+        </div>
         <span class="lr-session-state"></span>
     </header>`;
-    const closeButton = dialog.querySelector('button');
+    const closeButton = dialog.querySelector('#lr-close');
     const shell = panel.querySelector('.lr-shell');
     const restorePosition = movableWindow(dialog, dialog.querySelector('header'));
     dialog.append(panel);

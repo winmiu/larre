@@ -874,8 +874,22 @@ function renderRunLog() {
 }
 
 
+function syncTheme() {
+    const dark=initSettings().theme==='night';
+    const dialog=root.closest('#lr-settings-dialog');
+    if(!dialog)return;
+    const button=dialog.querySelector('#lr-theme');
+    button.title=dark?'切换到日间模式':'切换到夜间模式';
+    button.setAttribute('aria-label',button.title);
+    button.textContent=dark?'☀':'☾';
+    for(const panel of [dialog,document.getElementById('lr-stats')]){
+        if(panel)panel.dataset.lrTheme=dark?'night':'day';
+    }
+}
+
 function updateScope() {
     if (!root) return;
+    syncTheme();
     const count = root.querySelector('#lr-dice-limit');
     if (document.activeElement !== count) count.value = initSettings().diceLimit;
     entry.menu.hidden = !extensionActive;
@@ -1078,6 +1092,12 @@ function buildUI() {
       </details>`;
 
     entry = createFloatingEntry(root, updateScope);
+    root.closest('#lr-settings-dialog').querySelector('#lr-theme').addEventListener('click',()=>{
+        const cfg=initSettings();
+        cfg.theme=cfg.theme==='night'?'day':'night';
+        syncTheme();
+        persist();
+    });
     entry.ballToggle.addEventListener('change',()=>{
         initSettings().showFloatingBall = entry.ballToggle.checked;
         persist(); updateScope();
