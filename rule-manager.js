@@ -12,6 +12,22 @@ function weights(rows) {
 function schemes(cfg) {
     return Array.isArray(cfg.ruleSchemes)?cfg.ruleSchemes:[];
 }
+export function ruleSnapshot(p,rules=p.houseRules){
+    return {rules:houseRules(rules),events:weights(p.events),reactions:weights(p.reactions)};
+}
+export function checkpoint(p){
+    p.ruleBackup={...ruleSnapshot(p),preset:p.activePreset,custom:p.customProfile?
+        {events:weights(p.customProfile.events),reactions:weights(p.customProfile.reactions)}:null};
+}
+export function undoRules(p){
+    const previous=p.ruleBackup;
+    if(!previous)return false;
+    checkpoint(p);
+    applyScheme(p,previous);
+    if(previous.preset)p.activePreset=previous.preset;
+    p.customProfile=previous.custom;
+    return true;
+}
 export function storeScheme(cfg,name,p,rules,previous='') {
     const title=String(name??'').trim();
     if(!title || title.length>32 || /[<>\u0000-\u001f]/.test(title))throw Error('请填写 1 到 32 字的方案名。');
@@ -19,7 +35,7 @@ export function storeScheme(cfg,name,p,rules,previous='') {
     const index=list.findIndex(x=>x.name===previous);
     if(previous && index<0)throw Error('所选方案已不存在。');
     if(list.some((x,i)=>i!==index && x.name===title))throw Error('方案名重复，请换个名字或更新所选方案。');
-    const entry={name:title,rules:houseRules(rules),events:weights(p.events),reactions:weights(p.reactions)};
+    const entry={name:title,...ruleSnapshot(p,rules)};
     if(previous)list[index]=entry;
     else list.push(entry);
     cfg.ruleSchemes=list;
@@ -63,20 +79,20 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         note.value=rules.note;draft={...rules.guidance};showText();
         status.textContent='';dirty=false;confirmation='';
     }
-    function read() {
+    function read(quiet=false) {
         const data={guidance:{...draft,[field.value]:text.value},note:note.value,
             actorWinsTies:q('tie').value==='actor',natural:q('natural').value==='auto'};
         for(const k of ['odds','dc']) {
             const values=q(k).value.normalize('NFKC').trim().split(/[\s,/、]+/).map(Number);
             if(!validScale(values,k)) {
-                q(k).closest('details').open=true;q(k).focus();
+                if(!quiet){q(k).closest('details').open=true;q(k).focus();}
                 throw Error(k==='odds'?'d100 请从高到低填五个 1 到 99 的整数。':'d20 请从低到高填五个 1 到 80 的整数。');
             }
             data[k]=values;
         }
         for(const k of ['situational','difficulty']) {
             if(!q(k).checkValidity()) {
-                q(k).closest('details').open=true;q(k).reportValidity();
+                if(!quiet){q(k).closest('details').open=true;q(k).reportValidity();}
                 throw Error('请检查修正值的范围。');
             }
             data[k]=q(k).valueAsNumber;
@@ -114,13 +130,24 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         else delete owner.houseRules;
         stored=owner.houseRules;fill(houseRules(stored));save();refreshRules?.();
     }
-    list.addEventListener('change',showSelection);
+    list.addEventListener('change',()=>{
+        showSelection();
+        if(chosen() && ready() && !dirty)q('scheme-apply').click();
+        else if(dirty)feedback.textContent='有未完成的输入，点套用可放弃修改。';
+    });
     field.addEventListener('change',showText);
     box.addEventListener('input',event=>{
         feedback.textContent='';confirmation='';
         if([title,list,field].includes(event.target))return;
         if(event.target===text)draft[field.value]=text.value;
-        dirty=true;status.textContent='有未保存的修改。';
+        if(!ready())return;
+        try{
+            const rules=read(true);
+            if(!owner.ruleBackup)checkpoint(owner);
+            stored=owner.houseRules=rules;
+            dirty=false;save();
+            status.textContent='已自动保存到本局，命名方案保留原值。';
+        }catch(error){dirty=true;status.textContent=error.message+' 暂未保存。';}
     });
     bind('guidance-reset',()=>{
         text.value=guidance[field.value];text.dispatchEvent(new Event('input',{bubbles:true}));
@@ -130,7 +157,7 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         if(!confirmChange('reset','将还原本局判定规则，保留已存方案和权重。')) {
             status.textContent=feedback.textContent;return;
         }
-        commit(null);status.textContent='本局规则已还原。';feedback.textContent='';
+        checkpoint(owner);commit(null);status.textContent='本局规则已还原。';feedback.textContent='';
     });
     for(const action of ['new','update'])bind('scheme-'+action,(cfg,selected)=>{
         const rules=read(), replace=action==='update';
@@ -141,9 +168,16 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
     });
     bind('scheme-apply',(_cfg,selected)=>{
         if(!selected || (dirty && !confirmChange('apply','将放弃未保存的修改。')))return;
+        if(JSON.stringify(ruleSnapshot(owner))!==JSON.stringify(ruleSnapshot(selected,selected.rules)))checkpoint(owner);
         applyScheme(owner,selected);
         commit(owner.houseRules);refreshWeights();
         feedback.textContent='已套用「'+selected.name+'」。下一楼或手动重掷生效。';
+    });
+    bind('scheme-undo',()=>{
+        if(!owner.ruleBackup){feedback.textContent='本局还没有可回退的设置。';return;}
+        if(!confirmChange('undo','将交换当前规则、权重与上次备份。'))return;
+        undoRules(owner);commit(owner.houseRules);refreshWeights();refreshList();
+        feedback.textContent='已回退本局规则和权重，再次回退可撤销。';
     });
     bind('scheme-default',(cfg,selected)=>{
         if(!selected)return;

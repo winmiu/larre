@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.3.7",
-  "release_notes": "时钟改为世界书原历年月日和 24 小时制。由主楼读取当前剧情，不显示累计时长。",
+  "version": "0.3.8",
+  "release_notes": "修复手机开关、窗口越界和输入中断。规则与权重自动保存到本局，选中方案即套用，支持回退设置。",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

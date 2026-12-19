@@ -18,7 +18,8 @@ import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
 import {classicStats,statHint} from './character-stats.js';
 import {houseRules} from './house-rules.js';
-import {applyDefaultScheme} from './rule-manager.js';
+import {applyDefaultScheme,checkpoint} from './rule-manager.js';
+import {stageRules,restoreRules} from './rule-recovery.js';
 import {campaignScope} from './rpg-scope.js';
 import {classicCounts, poolSizes} from './dice-report.js';
 
@@ -158,6 +159,10 @@ function initSettings() {
     }
     cfg.events = normalizeRows(cfg.events, rowsFromPreset(BUILT_INS.balanced.events));
     cfg.reactions = normalizeRows(cfg.reactions, rowsFromPreset(BUILT_INS.balanced.reactions));
+    if(!cfg.ruleStorageId){
+        cfg.ruleStorageId=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        persist();
+    }else if(restoreRules(cfg))persist();
     // These caches predate floor-bound dice. Keep the separate roll migration data.
     if (Object.hasOwn(cfg, 'assessments') || Object.hasOwn(cfg, 'queued')) {
         delete cfg.assessments;
@@ -196,6 +201,11 @@ function profileFor(cfg, key = chatKey()) {
     return cfg.chatProfiles[key];
 }
 function persist() { try { context()?.saveSettingsDebounced?.(); } catch (e) { console.warn('[larre] save', e); } }
+function persistRules(){
+    const cfg=initSettings(),key=chatKey();
+    if(cfg && key)stageRules(cfg,key);
+    persist();
+}
 function chatKey() {
     const c = context();
     if (!c?.chatId) return '';
@@ -755,12 +765,14 @@ function customize(cfg) {
     profile.activePreset = 'custom';
     const sel = root?.querySelector('#lr-preset');
     if (sel) sel.value = 'custom';
-    persist();
+    persistRules();
 }
 function applyPreset(value) {
     const cfg = initSettings();
     if (!cfg) return;
     const profile = profileFor(cfg);
+    if(value===profile.activePreset)return;
+    checkpoint(profile);
     if (value === 'custom') {
         const saved = profile.customProfile;
         if (saved) {
@@ -775,7 +787,7 @@ function applyPreset(value) {
         profile.reactions = rowsFromPreset(BUILT_INS[value].reactions);
     } else return;
     profile.activePreset = value;
-    persist();
+    persistRules();
     renderRows();
 }
 
@@ -803,17 +815,22 @@ function rowDom(kind, row, cfg) {
     const name = el('input', 'lr-itemname');
     name.type = 'text'; name.maxLength = 48; name.value = row.name;
     name.setAttribute('aria-label', '名称');
-    name.addEventListener('change', () => { row.name = cleanText(name.value, 48); customize(cfg); updatePercentages(); });
+    name.addEventListener('input', () => { row.name = cleanText(name.value, 48); customize(cfg); updatePercentages(); });
     const note = el('input', 'lr-itemnote');
     note.type = 'text'; note.maxLength = 160; note.value = row.note;
     note.placeholder = '给AI的简短事件说明';
     note.setAttribute('aria-label', '情境说明');
-    note.addEventListener('change', () => { row.note = cleanText(note.value, 160); customize(cfg); });
+    note.addEventListener('input', () => { row.note = cleanText(note.value, 160); customize(cfg); });
     textBox.append(name, note);
     const controls = el('div', 'lr-rowcontrols');
     const weight = el('input', 'lr-weight');
     weight.type = 'number'; weight.min = '0'; weight.max = '200'; weight.step = '1'; weight.value = row.weight;
     weight.setAttribute('aria-label', '权重值');
+    weight.inputMode='numeric';
+    weight.addEventListener('input', () => {
+        if(weight.value==='')return;
+        row.weight=digits(weight.value,0);customize(cfg);updatePercentages();
+    });
     weight.addEventListener('change', () => { row.weight = digits(weight.value, 0); weight.value = row.weight; customize(cfg); updatePercentages(); });
     const pct = el('span', 'lr-percent', '0%');
     pct.dataset.rowId = row.id;
@@ -1056,9 +1073,10 @@ function buildUI() {
           </details>
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-house-rules"><summary>规则与方案<small>难度、成功率、约定</small></summary>
             <fieldset><legend>跨卡方案</legend>
-              <label>选择方案<select id="lr-schemes"></select></label>
+              <label>选择方案（选中即套用）<select id="lr-schemes"></select></label>
               <div class="lr-rule-actions">
-                <button type="button" class="lr-btn" id="lr-scheme-apply">套用到本局</button>
+                <button type="button" class="lr-btn" id="lr-scheme-apply">重新套用</button>
+                <button type="button" class="lr-btn" id="lr-scheme-undo">回退设置</button>
                 <button type="button" class="lr-btn" id="lr-scheme-default">设为新聊天默认</button>
               </div>
               <details class="lr-list" id="lr-library"><summary>保存与管理方案</summary>
@@ -1068,7 +1086,7 @@ function buildUI() {
                   <button type="button" class="lr-btn" id="lr-scheme-update">更新所选</button>
                   <button type="button" class="lr-btn" id="lr-scheme-delete">删除所选</button>
                 </div>
-                <small>保存下方规则和当前事件、反应权重。改名后点「更新所选」可同时更新内容。已套用的聊天保留独立副本。</small>
+                <small>一起保存 d100、d20、通用 RPG 规则、本局约定和事件、反应权重。修改只自动保存到本局，点「更新所选」才覆盖方案。</small>
               </details>
               <span role="status" id="lr-scheme-status"></span>
             </fieldset>
@@ -1102,7 +1120,7 @@ function buildUI() {
           </details>
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-weights"><summary>事件与反应<small>预设、权重</small></summary>
             <div class="lr-presets"><label for="lr-preset">本聊天预设</label><select id="lr-preset"><option value="balanced">公平中立</option><option value="slice">生活日常</option><option value="dynamic">变化较多</option><option value="custom">自定义</option></select></div>
-            <p class="lr-help">基础权重的修改在新楼或手动重掷时生效。正文生成时按剧情调整。</p>
+            <p class="lr-help">权重自动保存到本局。下一楼或手动重掷时生效。</p>
             <details class="lr-list"><summary>事件走向</summary><div id="lr-events-rows" class="lr-rows"></div><button id="lr-add-events" class="lr-btn" type="button">添加事件</button></details>
             <details class="lr-list"><summary>NPC 反应</summary><div id="lr-reactions-rows" class="lr-rows"></div><button id="lr-add-reactions" class="lr-btn" type="button">添加反应</button></details>
           </details>
@@ -1131,7 +1149,7 @@ function buildUI() {
         settings:initSettings,refreshWeights:renderRows,refreshRules:terminal.refresh,
         refreshTerminal:terminal.refresh,
         turn:()=>currentFloor(context(),initSettings(),chatKey(),false).owner?.[FLOOR_FIELD],
-        save:persist,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},enabled:isEnabledHere,busy:floorBusy,showLog:renderRunLog});
+        save:persistRules,changed:()=>{judgeJob?.abort();finishPending();clearInjection();updateScope();},enabled:isEnabledHere,busy:floorBusy,showLog:renderRunLog});
     root.querySelector('#lr-dice-limit').addEventListener('change', e => {
         const cfg = initSettings();
         cfg.diceLimit = e.target.value === '' ? cfg.diceLimit : diceLimit(e.target.value);
@@ -1203,6 +1221,15 @@ function buildUI() {
         persist(); updateScope();
     });
     root.querySelector('#lr-preset').addEventListener('change', e => applyPreset(e.target.value));
+    const weightsBox=root.querySelector('#lr-weights');
+    function captureWeights(){
+        const key=chatKey();
+        if(!key)return;
+        const p=profileFor(initSettings(),key);
+        if(!p.ruleBackup)checkpoint(p);
+    }
+    weightsBox.addEventListener('input',captureWeights,true);
+    weightsBox.addEventListener('click',e=>{if(e.target.closest('button'))captureWeights();},true);
     root.querySelector('#lr-add-events').addEventListener('click', () => addRow('events'));
     root.querySelector('#lr-add-reactions').addEventListener('click', () => addRow('reactions'));
     renderRows(); updateScope();
@@ -1258,7 +1285,11 @@ export function onActivate() {
     for (const type of [types.MESSAGE_SWIPED,types.MESSAGE_DELETED,types.MESSAGE_EDITED,types.MESSAGE_SENT].filter(Boolean)) {
         ctx.eventSource.on(type,()=>renderCampaign?.());
     }
-    if (types.SETTINGS_UPDATED) ctx.eventSource.on(types.SETTINGS_UPDATED,() => { init(); renderRows(); });
+    // A normal save emits SETTINGS_UPDATED. Replacing live inputs here cancels mobile IME.
+    if (types.SETTINGS_UPDATED) ctx.eventSource.on(types.SETTINGS_UPDATED,() => {
+        if(context()?.extensionSettings?.[MODULE_KEY]===normalizedReference && root)return;
+        init();renderRows();
+    });
     if (types.APP_READY) ctx.eventSource.on(types.APP_READY,init);
     if (document.readyState !== 'loading') init();
     else document.addEventListener('DOMContentLoaded', init, {once:true});

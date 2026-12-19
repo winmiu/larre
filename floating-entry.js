@@ -50,7 +50,7 @@ function movableWindow(dialog, handle) {
         const saved = JSON.parse(localStorage.getItem(key));
         if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
     } catch { /* Use the opening position. */ }
-    const compact = () => innerWidth <= 600 || (innerHeight <= 500 && window.matchMedia?.('(pointer: coarse)')?.matches);
+    const compact = () => innerWidth <= 600 || window.matchMedia?.('(pointer: coarse)')?.matches;
     const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
     function place(x, y) {
         const width = dialog.offsetWidth, height = dialog.offsetHeight;
@@ -58,8 +58,9 @@ function movableWindow(dialog, handle) {
         // Leave a draggable part of the header on screen, even on small phones.
         const grip = Math.min(width, 120);
         const narrow = compact();
-        const left = narrow ? clamp(x,0,innerWidth-width) : clamp(x, grip - width, innerWidth - grip);
         const view=narrow && window.visualViewport;
+        const edge=(view?.offsetLeft||0)+6;
+        const left = narrow ? clamp(x,edge,edge+(view?.width||innerWidth)-width-12) : clamp(x, grip - width, innerWidth - grip);
         const start=view?.offsetTop??0;
         const top=clamp(y,start,start+Math.max(0,(view?.height||innerHeight)-height));
         dialog.style.left = left + 'px';
@@ -69,7 +70,10 @@ function movableWindow(dialog, handle) {
     function restore() {
         if (!dialog.open) return;
         const view=window.visualViewport;
-        if(compact())dialog.style.setProperty('--lr-visible-height',Math.round(view?.height||innerHeight)+'px');
+        if(compact()){
+            dialog.style.setProperty('--lr-visible-height',Math.round(view?.height||innerHeight)+'px');
+            dialog.style.setProperty('--lr-visible-width',Math.floor(view?.width||innerWidth)+'px');
+        }
         place(position ? position.x * innerWidth : (innerWidth - dialog.offsetWidth) / 2,
               position ? position.y * innerHeight : Math.max(0,(innerHeight - dialog.offsetHeight) / 2));
     }
