@@ -131,9 +131,8 @@
 #lr-settings-dialog #lr-releases strong { color:var(--lr-highlight) !important; }
 #lr-settings-dialog #lr-releases p { margin:3px 0 10px; }
 #lr-settings-dialog #lr-releases p:last-child { margin-bottom:0; }
-#lr-settings-dialog .lr-version-picker { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px; margin:6px 0 12px; }
+#lr-settings-dialog .lr-version-picker { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; gap:6px; margin:6px 0 12px; }
 #lr-settings-dialog .lr-version-picker small { grid-column:1/-1; font-size:12px; }
-#lr-settings-dialog .lr-version-picker select { width:100%; min-width:0; border:1px solid var(--lr-edge); border-radius:8px; min-height:40px; font-size:16px; }
 #larre-root .lr-limit { display: flex; align-items: center; gap: .7em; margin: 8px 2px 0; }
 #larre-root .lr-limit input { width: 4.4em; text-align: center; }
 

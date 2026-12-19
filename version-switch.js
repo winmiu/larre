@@ -1,9 +1,6 @@
 // Only point the host at published snapshots of this extension.
 export const snapshots=Object.freeze({
     'v0.3.8':'e67ae5688fb69cfecdef37012780ef286dfb9e55',
-    'v0.3.7':'26ce466cf5144d4670f73c81f3adf79b7b4b63fc',
-    'v0.3.6':'8a457447bd6b99e6d938d47ea3cef5ba0b199899',
-    'v0.3.5':'63438d620860f46fbca113d0a757bb33179ed3c2',
 });
 const project=/^https:\/\/github\.com\/winmiu\/larre(?:\.git)?\/?$/i;
 const matches=(sha,short)=>typeof short==='string' && /^[0-9a-f]{6,40}$/i.test(short) && sha.startsWith(short);
@@ -43,18 +40,15 @@ export async function switchVersion(target,{ctx,folder,busy,confirm,request=fetc
 }
 
 export function versionPicker(busy){
-    const row=document.createElement('div'),select=document.createElement('select');
+    const row=document.createElement('div'),target=Object.keys(snapshots)[0];
     const button=document.createElement('button'),status=document.createElement('small');
     row.className='lr-version-picker';
-    select.setAttribute('aria-label','目标版本');
-    for(const name of Object.keys(snapshots))select.add(new Option(name,name));
-    button.type='button';button.className='lr-btn';button.textContent='回退版本';
+    button.type='button';button.className='lr-btn';button.textContent='回退到上一版 · '+target;
     status.setAttribute('role','status');
     status.textContent='恢复新版请在酒馆扩展管理中切回 main 并更新。';
-    row.append(select,button,status);
+    row.append(button,status);
     button.addEventListener('click',async()=>{
-        const target=select.value;
-        button.disabled=select.disabled=true;
+        button.disabled=true;
         status.textContent='核对安装来源与版本…';
         let done=false;
         try{
@@ -64,7 +58,7 @@ export function versionPicker(busy){
             status.textContent=done?'已切换到 '+target+'，请刷新酒馆页面。':'已取消。';
         }catch(error){
             status.textContent=error.message+' 可在酒馆扩展管理中选择 origin/'+target+'。';
-        }finally{button.disabled=select.disabled=done;}
+        }finally{button.disabled=done;}
     });
     return row;
 }

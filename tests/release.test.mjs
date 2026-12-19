@@ -5,7 +5,8 @@ import {installed,newerRelease} from '../release.js';
 import {snapshots,switchVersion} from '../version-switch.js';
 
 test('switch only confirmed, pinned larre branches and verify the checkout',async()=>{
-    const target='v0.3.7',sha=snapshots[target];
+    assert.equal(Object.keys(snapshots).length,1);
+    const target='v0.3.8',sha=snapshots[target];
     let switched=false,approved=false,active=false,remote='https://github.com/winmiu/larre.git',pin=sha,result=sha;
     const options={folder:'larre',busy:()=>active,ctx:{getRequestHeaders:()=>({})},confirm:()=>approved,
         request:async(url,init)=>{
@@ -22,6 +23,7 @@ test('switch only confirmed, pinned larre branches and verify the checkout',asyn
     assert.equal(await switchVersion(target,options),false);
     approved=true;active=true;await assert.rejects(switchVersion(target,options),/生成/);active=false;
     await assert.rejects(switchVersion('main',options));
+    await assert.rejects(switchVersion('v0.3.7',options));
     pin='1234567';await assert.rejects(switchVersion(target,options),/不匹配/);pin=sha;
     remote='https://github.com/other/larre';await assert.rejects(switchVersion(target,options),/仅支持/);
     assert.equal(switched,false);remote='https://github.com/winmiu/larre';
