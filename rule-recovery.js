@@ -1,6 +1,6 @@
 // Bridge the host's delayed settings write on a same-tab refresh. Only portable
 // rule data is staged, never chat text, credentials, character sheets or dice.
-const fields=['houseRules','events','reactions','activePreset','customProfile','ruleBackup'];
+const fields=['houseRules','events','reactions','activePreset','customProfile'];
 const storageKey=cfg=>'larre.rules.'+cfg.ruleStorageId;
 function read(cfg){
     const value=JSON.parse(sessionStorage.getItem(storageKey(cfg))||'null');

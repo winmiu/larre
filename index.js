@@ -18,7 +18,7 @@ import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
 import {classicStats,statHint} from './character-stats.js';
 import {houseRules} from './house-rules.js';
-import {applyDefaultScheme,checkpoint} from './rule-manager.js';
+import {applyDefaultScheme} from './rule-manager.js';
 import {stageRules,restoreRules} from './rule-recovery.js';
 import {campaignScope} from './rpg-scope.js';
 import {classicCounts, poolSizes} from './dice-report.js';
@@ -772,7 +772,7 @@ function applyPreset(value) {
     if (!cfg) return;
     const profile = profileFor(cfg);
     if(value===profile.activePreset)return;
-    checkpoint(profile);
+
     if (value === 'custom') {
         const saved = profile.customProfile;
         if (saved) {
@@ -1076,7 +1076,6 @@ function buildUI() {
               <label>选择方案（选中即套用）<select id="lr-schemes"></select></label>
               <div class="lr-rule-actions">
                 <button type="button" class="lr-btn" id="lr-scheme-apply">重新套用</button>
-                <button type="button" class="lr-btn" id="lr-scheme-undo">回退设置</button>
                 <button type="button" class="lr-btn" id="lr-scheme-default">设为新聊天默认</button>
               </div>
               <details class="lr-list" id="lr-library"><summary>保存与管理方案</summary>
@@ -1132,7 +1131,7 @@ function buildUI() {
         </div>
       </details>`;
 
-    entry = createFloatingEntry(root, updateScope);
+    entry = createFloatingEntry(root, updateScope, floorBusy);
     root.closest('#lr-settings-dialog').querySelector('#lr-theme').addEventListener('click',()=>{
         const cfg=initSettings();
         cfg.theme=cfg.theme==='night'?'day':'night';
@@ -1221,15 +1220,6 @@ function buildUI() {
         persist(); updateScope();
     });
     root.querySelector('#lr-preset').addEventListener('change', e => applyPreset(e.target.value));
-    const weightsBox=root.querySelector('#lr-weights');
-    function captureWeights(){
-        const key=chatKey();
-        if(!key)return;
-        const p=profileFor(initSettings(),key);
-        if(!p.ruleBackup)checkpoint(p);
-    }
-    weightsBox.addEventListener('input',captureWeights,true);
-    weightsBox.addEventListener('click',e=>{if(e.target.closest('button'))captureWeights();},true);
     root.querySelector('#lr-add-events').addEventListener('click', () => addRow('events'));
     root.querySelector('#lr-add-reactions').addEventListener('click', () => addRow('reactions'));
     renderRows(); updateScope();

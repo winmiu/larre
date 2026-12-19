@@ -4,7 +4,6 @@ import {inspectReply,inspectVerdict,readRecord,storyPool,storyPrompt,judgePrompt
 import {houseRules,validScale} from '../house-rules.js';
 import {applyDefaultScheme,applyScheme,removeScheme,storeScheme} from '../rule-manager.js';
 import {restoreRules,stageRules} from '../rule-recovery.js';
-import {checkpoint,undoRules} from '../rule-manager.js';
 
 test('pending rule edits survive immediate refresh and stay isolated by account and chat',t=>{
     const data=new Map();
@@ -15,7 +14,6 @@ test('pending rule edits survive immediate refresh and stay isolated by account 
     t.after(()=>{if(original)Object.defineProperty(globalThis,'sessionStorage',original);else delete globalThis.sessionStorage;});
     const key='char:a:chat',cfg={ruleStorageId:'a',chatProfiles:{[key]:{activePreset:'balanced',events:[],reactions:[],dossier:'private'}}};
     const before=structuredClone(cfg),p=cfg.chatProfiles[key];
-    checkpoint(p);
     p.houseRules=houseRules({odds:[98,88,50,29,6],dc:[1,2,3,4,5],guidance:{general:'通用'},note:'约定'});
     p.events=[{name:'事件',weight:44}];p.reactions=[{name:'反应',weight:13}];
     storeScheme(cfg,'甲',p,p.houseRules);stageRules(cfg,key);
@@ -26,8 +24,6 @@ test('pending rule edits survive immediate refresh and stay isolated by account 
     assert.deepEqual(before.chatProfiles,cfg.chatProfiles);
     assert.deepEqual(before.ruleSchemes,cfg.ruleSchemes);
     assert.equal(restoreRules(before),false);
-    assert.ok(undoRules(p));assert.equal(p.events.length,0);
-    assert.ok(undoRules(p));assert.equal(p.events[0].weight,44);
     assert.equal(p.dossier,'private');assert.equal(p.houseRules.note,'约定');
 });
 import {prepareInline,prepareCampaign,settleInline} from '../rpg-host.js';

@@ -15,19 +15,6 @@ function schemes(cfg) {
 export function ruleSnapshot(p,rules=p.houseRules){
     return {rules:houseRules(rules),events:weights(p.events),reactions:weights(p.reactions)};
 }
-export function checkpoint(p){
-    p.ruleBackup={...ruleSnapshot(p),preset:p.activePreset,custom:p.customProfile?
-        {events:weights(p.customProfile.events),reactions:weights(p.customProfile.reactions)}:null};
-}
-export function undoRules(p){
-    const previous=p.ruleBackup;
-    if(!previous)return false;
-    checkpoint(p);
-    applyScheme(p,previous);
-    if(previous.preset)p.activePreset=previous.preset;
-    p.customProfile=previous.custom;
-    return true;
-}
 export function storeScheme(cfg,name,p,rules,previous='') {
     const title=String(name??'').trim();
     if(!title || title.length>32 || /[<>\u0000-\u001f]/.test(title))throw Error('请填写 1 到 32 字的方案名。');
@@ -143,7 +130,6 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         if(!ready())return;
         try{
             const rules=read(true);
-            if(!owner.ruleBackup)checkpoint(owner);
             stored=owner.houseRules=rules;
             dirty=false;save();
             status.textContent='已自动保存到本局，命名方案保留原值。';
@@ -157,7 +143,7 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         if(!confirmChange('reset','将还原本局判定规则，保留已存方案和权重。')) {
             status.textContent=feedback.textContent;return;
         }
-        checkpoint(owner);commit(null);status.textContent='本局规则已还原。';feedback.textContent='';
+        commit(null);status.textContent='本局规则已还原。';feedback.textContent='';
     });
     for(const action of ['new','update'])bind('scheme-'+action,(cfg,selected)=>{
         const rules=read(), replace=action==='update';
@@ -168,16 +154,9 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
     });
     bind('scheme-apply',(_cfg,selected)=>{
         if(!selected || (dirty && !confirmChange('apply','将放弃未保存的修改。')))return;
-        if(JSON.stringify(ruleSnapshot(owner))!==JSON.stringify(ruleSnapshot(selected,selected.rules)))checkpoint(owner);
         applyScheme(owner,selected);
         commit(owner.houseRules);refreshWeights();
         feedback.textContent='已套用「'+selected.name+'」。下一楼或手动重掷生效。';
-    });
-    bind('scheme-undo',()=>{
-        if(!owner.ruleBackup){feedback.textContent='本局还没有可回退的设置。';return;}
-        if(!confirmChange('undo','将交换当前规则、权重与上次备份。'))return;
-        undoRules(owner);commit(owner.houseRules);refreshWeights();refreshList();
-        feedback.textContent='已回退本局规则和权重，再次回退可撤销。';
     });
     bind('scheme-default',(cfg,selected)=>{
         if(!selected)return;

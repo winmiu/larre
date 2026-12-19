@@ -1,12 +1,14 @@
-export const installed = {version:'0.3.8', notes:'修复手机开关、窗口越界和输入中断。规则与权重自动保存到本局，选中方案即套用，支持回退设置。'};
+import {versionPicker} from './version-switch.js';
+export const installed = {version:'0.3.9', notes:'修bug'};
 const history=[
     installed,
-    {version:'0.3.7',notes:'时钟改为世界书原历年月日和 24 小时制。由主楼读取当前剧情，不显示累计时长。'},
+    {version:'0.3.8',notes:'修bug'},
+    {version:'0.3.7',notes:'修bug'},
     {version:'0.3.6',notes:'新增剧情时钟。上药、包扎可以直接记到原伤口，重复处理不重置恢复计时。'},
-    {version:'0.3.5', notes:'修复档案刷新，补查近期物品和关系变化。伤势按轻重逐步恢复，休息缓解疲劳和压力，个人档案按人物和状态分组。'},
+    {version:'0.3.5',notes:'修bug'},
     {version:'0.3.4',notes:'新增版本更新提醒，点版本号可查看更新说明。人物数值入口改为带图标的小按钮。'},
     {version:'0.3.3',notes:'新增日间和夜间模式，主面板和人物窗口同步切换。'},
-    {version:'0.3.2',notes:'优化手机上的独立裁判面板，玩法设置按用途折叠。'},
+    {version:'0.3.2',notes:'修bug'},
     {version:'0.3.1',notes:'可在人物数值中关闭本局全员自动成长。'},
     {version:'0.3.0',notes:'支持编辑人物属性和技能，跑团检定会读取当前数值并结算成长。'}
 ];
@@ -23,7 +25,8 @@ export function newerRelease(data,current=installed.version){
     return {version:data.version,notes:notes||'此版本未附简述，可在项目主页查看。'};
 }
 
-export function bindRelease(dialog,panel){
+export function bindRelease(dialog,panel,busy){
+    const picker=versionPicker(busy);
     const version=dialog.querySelector('#lr-version'),badge=dialog.querySelector('#lr-update');
     const box=document.createElement('section');
     box.id='lr-releases';box.hidden=true;box.setAttribute('aria-label','版本更新说明');
@@ -36,6 +39,7 @@ export function bindRelease(dialog,panel){
             const title=document.createElement('strong'),p=document.createElement('p');
             title.textContent='v'+item.version+(item===installed?' · 当前版本':item===latest?' · 可更新':'');
             p.textContent=item.notes;box.append(title,p);
+            if(item===installed)box.append(picker);
             if(item===latest){
                 const help=document.createElement('p');
                 help.textContent='在酒馆扩展管理中更新 larre，然后刷新页面。';

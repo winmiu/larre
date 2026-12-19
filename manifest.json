@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.3.8",
-  "release_notes": "修复手机开关、窗口越界和输入中断。规则与权重自动保存到本局，选中方案即套用，支持回退设置。",
+  "version": "0.3.9",
+  "release_notes": "修bug",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

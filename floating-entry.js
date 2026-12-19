@@ -107,7 +107,7 @@ function movableWindow(dialog, handle) {
     return restore;
 }
 
-export function createFloatingEntry(panel, refresh) {
+export function createFloatingEntry(panel, refresh, busy) {
     const menu = document.createElement('div');
     menu.id = 'larre-wand';
     menu.className = 'list-group-item flex-container flexGap5';
@@ -146,7 +146,7 @@ export function createFloatingEntry(panel, refresh) {
     const shell = panel.querySelector('.lr-shell');
     const restorePosition = movableWindow(dialog, dialog.querySelector('header'));
     dialog.append(panel);
-    const releases=bindRelease(dialog,panel);
+    const releases=bindRelease(dialog,panel,busy);
     function open() {
         if (dialog.hasAttribute('open')) return;
         mount();
