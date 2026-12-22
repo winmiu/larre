@@ -1,3 +1,4 @@
+import {bindPersonality} from './personality.js';
 import {visibleState} from './scene-data.js';
 import {bindHouseRules} from './rule-manager.js';
 import { RULES } from './rpg-rules.js';
@@ -145,7 +146,8 @@ export function setupCampaignPanel(root, handlers) {
     const sheet = root.querySelector('#lr-sheet');
     const elapsed = root.querySelector('#lr-elapsed');
     const dice = root.querySelector('#lr-dice-summary'), diceTypes=root.querySelector('#lr-dice-types');
-    bindTabs(root, showLog);
+    const renderPersonality=bindPersonality(root,ctx);
+    bindTabs(root, ()=>{showLog();renderPersonality();});
     const options=root.querySelector('#lr-page-options');
     for(const [id,title] of pages){
         const label=document.createElement('label'), input=document.createElement('input');
@@ -185,6 +187,7 @@ export function setupCampaignPanel(root, handlers) {
     return function render() {
         const p = profile();
         const selected=selectedPages(p), locked=busy();
+        renderPersonality();
         renderDossier(p,locked);
         renderStats(p,locked);
         renderHouseRules(p,locked);

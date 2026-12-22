@@ -40,7 +40,8 @@ export function cardMeters(ctx,index){
             const presence=v.在场??v.is_present;
             const flag=Array.isArray(presence)?presence[0]:presence;
             present=[false,0,'否','离场','不在场','false'].includes(flag)?false:[true,1,'是','在场','true'].includes(flag)?true:null;
-            if(who && who!=='玩家')actors.set(who,{present,aliases:[v.称呼,...(Array.isArray(v.别名)?v.别名:[v.别名])].filter(named).slice(0,5)});
+            if(who && who!=='玩家')actors.set(who,{present,traits:v.性格??v.性格特点??v.人物性格??v.personality,
+                aliases:[v.称呼,...(Array.isArray(v.别名)?v.别名:[v.别名])].filter(named).slice(0,5)});
         }
         for(const [raw,child] of Object.entries(v)){
             if(--left<0)break;
@@ -60,7 +61,7 @@ export function cardMeters(ctx,index){
             meters.push({path:[...path,k].join('/'),value,rank,owner});
         }
     }
-    function fieldsIn(v){return Object.keys(v).some(k=>fields.has(canonical(k)) || k==='在场');}
+    function fieldsIn(v){return Object.keys(v).some(k=>fields.has(canonical(k)) || ['在场','性格','personality'].includes(k));}
     visit(snap.data);
     const relevant=meters.filter(m=>m.rank || (!main && actors.size<=1)).sort((a,b)=>b.rank-a.rank);
     const counts=new Map();

@@ -2,10 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cardMeters,snapshotFor,visibleState} from '../scene-data.js';
 import {expression} from '../expression.js';
+import {personalityList,personalityRecord} from '../personality.js';
 import {nativeMeters} from '../rpg-sheets.js';
 import {prepareInline,settleInline} from '../rpg-host.js';
 
 const turn={token:'0000000000000009',dice:[7,8],events:{items:[]},reactions:{items:[]}};
+test('personality records follow the selected reply and only store changed traits',()=>{
+    const ctx=context(),facts=cardMeters(ctx,0);
+    const hint=expression(ctx,turn,facts,0);
+    const record=personalityRecord(ctx,facts,hint);
+    assert.equal(record.traits.original,'寡言');
+    const reply={mes:'a',swipe_id:0,extra:{larrePersonality:record},swipe_info:[{extra:{larrePersonality:record}},{}]};
+    ctx.chat.push(reply,{is_user:true,mes:'继续'});
+    assert.equal(personalityList(structuredClone(ctx))[0].rows[0].cue,hint.hint);
+    assert.equal(personalityRecord(ctx,facts,hint).traits,undefined);
+    reply.swipe_id=1;
+    assert.equal(personalityList(ctx)[0].rows.length,0);
+    assert.equal(personalityRecord(ctx,facts,hint).traits.original,'寡言');
+    ctx.chat.splice(1);assert.equal(personalityList(ctx)[0].rows.length,0);
+});
+test('personality view separates card, selected MVU and chat records',()=>{
+    const ctx=context();
+    ctx.chatMetadata={variables:{stat_data:{角色:{裴照:{在场:true,性格:'谨慎'},沈宴:{在场:true,性格:'直率'},侍卫:{在场:true,性格:'直率'}}}}};
+    const list=personalityList(ctx);
+    assert.deepEqual(list.map(r=>r.who),['裴照','沈宴']);
+    assert.equal(list[0].original,'寡言');assert.equal(list[0].current,'谨慎');
+    assert.equal(list[1].current,'直率');assert.equal(list[1].original,'');
+});
 const context=(mes='我问裴照，你怎么看？')=>({characters:[{name:'裴照',data:{personality:'寡言'}}],characterId:0,chat:[{is_user:true,mes}]});
 test('local variation keeps the same roll and skips incidental or absent people',()=>{
     const ctx=context(),facts=cardMeters(ctx,0);

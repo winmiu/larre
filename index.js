@@ -1,6 +1,7 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
+import {personalityRecord} from './personality.js';
 import {expression} from './expression.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
@@ -392,12 +393,14 @@ function finishReconcile(receipt,key){
     if(profile.reconcile===receipt.reconciled){delete profile.reconcile;persist();}
 }
 
-function saveDiceReport(msg, report) {
+function saveDiceReport(msg, report, personality) {
     report.body=stringHash(msg.mes??'');
     report.settled=!!report.counts && !report.reason;
     const swipe=msg.swipe_info?.[msg.swipe_id??0];
     for(const target of [msg,swipe].filter(Boolean)) {
         target.extra??={};
+        if(personality)target.extra.larrePersonality=personality;
+        else delete target.extra.larrePersonality;
         (target.extra.larreDiceReports??={})[report.mode]={...report};
     }
 }
@@ -452,7 +455,7 @@ function receiveInline(ctx, msg, id, pending) {
         Object.assign(pending.report,{reason,partial:!!error.checked,counts:error.checked,rolls:error.checkedRolls});
         log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
     }
-    saveDiceReport(msg,pending.report);
+    saveDiceReport(msg,pending.report,pending.personality);
     if (item) ctx.updateMessageBlock?.(id, msg);
     Promise.resolve(ctx.saveChat ? ctx.saveChat() : ctx.saveMetadataDebounced?.()).catch(()=>log('本次存档未保存到磁盘。','error'));
     renderCampaign?.();
@@ -485,7 +488,7 @@ function receiveVerdict(id, type) {
         }
         if (attachReceipt(msg,{...pending.campaign,...fields})) {
             finishReconcile(pending.campaign,pending.key);
-            saveDiceReport(msg,pending.report);
+            saveDiceReport(msg,pending.report,pending.personality);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
             pending.log(pending.campaign.ledgerIssue || '本楼结算已记入当前剧情分支。',pending.campaign.ledgerIssue?'notice':'info');
             renderCampaign?.();
@@ -495,8 +498,9 @@ function receiveVerdict(id, type) {
     if (pending.fixed) {
         finishPending();
         saveAudit(msg,pending.turn,pending.turn.verdict);
-        saveDiceReport(msg,pending.report);
-        ctx.saveMetadataDebounced?.();
+        saveDiceReport(msg,pending.report,pending.personality);
+        if(pending.personality && ctx.saveChat)Promise.resolve(ctx.saveChat()).catch(()=>pending.log('性格记录未保存到磁盘。','error'));
+        else ctx.saveMetadataDebounced?.();
         renderCampaign?.();
         return;
     }
@@ -529,7 +533,7 @@ function receiveVerdict(id, type) {
     const {verdict,notes,problem} = review;
     if(item)pending.report.supply.confirmed=true;
     Object.assign(pending.report,{counts:classicCounts(verdict),reason:problem});
-    saveDiceReport(msg,pending.report);
+    saveDiceReport(msg,pending.report,pending.personality);
     saveAudit(msg,pending.turn,verdict,problem);
     for (const note of notes) pending.log(note);
     if (verdict) {
@@ -540,7 +544,8 @@ function receiveVerdict(id, type) {
         for (const line of review.checked ?? []) pending.log('此项已核对，整楼尚未锁定：' + line);
         pending.log('本楼未锁定。' + problem + ' 正文和原骰序已保留。', 'notice');
     }
-    ctx.saveMetadataDebounced?.();
+    if(pending.personality && ctx.saveChat)Promise.resolve(ctx.saveChat()).catch(()=>pending.log('性格记录未保存到磁盘。','error'));
+    else ctx.saveMetadataDebounced?.();
     if (item) ctx.updateMessageBlock?.(id, msg);
     renderCampaign?.();
 }
@@ -664,7 +669,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, inline, report, fixed:Boolean(campaign || (!plus && turn.verdict))};
+        pendingVerdict = {turn, key, type, log, campaign, inline, report, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
@@ -1021,6 +1026,7 @@ function buildUI() {
         <div class="lr-content">
           <div class="lr-tabs" role="tablist" aria-label="本局面板">
             <button type="button" role="tab" id="lr-tab-home" aria-selected="true" aria-controls="lr-home">本局主页</button>
+            <button type="button" role="tab" id="lr-tab-personality" aria-selected="false" aria-controls="lr-personality" tabindex="-1">人物性格</button>
             <button type="button" role="tab" id="lr-tab-turn" aria-selected="false" aria-controls="lr-turn" tabindex="-1">本楼结算</button>
             <button type="button" role="tab" id="lr-tab-dice" aria-selected="false" aria-controls="lr-dice" tabindex="-1">骰子统计</button>
             <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
@@ -1035,6 +1041,7 @@ function buildUI() {
               <button type="button" id="lr-dossier-start" class="lr-btn">随下一楼建档</button>
             </details>
           </section>
+          <section class="lr-view" id="lr-personality" role="tabpanel" aria-labelledby="lr-tab-personality" tabindex="0" hidden></section>
           <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0" hidden>
             <div id="lr-outcomes"></div><div id="lr-last"></div>
           </section>

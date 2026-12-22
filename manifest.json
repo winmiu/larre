@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.4.0",
-  "release_notes": "可回退至 v0.3.9。",
+  "version": "0.4.1",
+  "release_notes": "修bug",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
     "activate": "onActivate",

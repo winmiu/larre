@@ -47,7 +47,7 @@ export function expression(ctx,turn,facts,index){
     const who=candidates[0].who;
     const seed=String(turn.token);
     const roll=parseInt(seed.slice(-8),16)%100;
-    if(!Number.isFinite(roll) || roll>=32)return skip('沿用原卡表达');
+    if(!Number.isFinite(roll) || roll>=32)return {...skip('沿用原卡表达'),who};
     const slot=parseInt(seed.slice(0,8),16)%options.length;
     if(!options[slot])return skip('沿用原卡表达');
     const card=ctx.characters?.[ctx.characterId];
@@ -56,5 +56,5 @@ export function expression(ctx,turn,facts,index){
     let hint=/寡言|沉默|惜字如金/.test(traits) && slot===0?options[1]:options[slot];
     if(/深情|专一|前任|爱我|喜欢我|承诺|唯一|其他女人|其他男人/.test(text))
         hint+='，别把当下情绪写成新承诺';
-    return {line:who+'：'+hint+'；不改动机、关系和结果，冲突则略。',reason:who+' · '+hint};
+    return {who,hint,line:who+'：'+hint+'；不改动机、关系和结果，冲突则略。',reason:who+' · '+hint};
 }
