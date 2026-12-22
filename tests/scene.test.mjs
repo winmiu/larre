@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cardMeters,snapshotFor,visibleState} from '../scene-data.js';
-import {expression} from '../expression.js';
+import {traitRates,setRate} from '../trait-check.js';
+import {expression,floorExpression} from '../expression.js';
 import {personalityList,personalityRecord} from '../personality.js';
 import {nativeMeters} from '../rpg-sheets.js';
 import {prepareInline,settleInline} from '../rpg-host.js';
@@ -71,10 +72,11 @@ test('local variation keeps the same roll and skips incidental or absent people'
     const cue=expression(ctx,turn,facts,0);
     assert.match(cue.line,/裴照.*动作/);
     assert.deepEqual(cue,expression(ctx,turn,facts,0));
-    assert.ok(cue.line.length<60);
+    assert.ok(cue.line.length<85);
     ctx.chat[0].mes='我问裴照，你喜欢我吗？';
-    assert.match(expression(ctx,turn,facts,0).line,/新承诺/);
-    assert.equal(expression(ctx,{token:'0000000000000035'},facts,0).line,'');
+    ctx.characters[0].data.personality='多情';
+    assert.match(expression(ctx,turn,facts,0).line,/不突然承诺专一/);
+    assert.equal(expression(ctx,{token:'0000000000000046'},facts,0).check.hit,false);
     for(const mes of ['我问店小二，酒多少钱？','我想起裴照，问他过得好吗？','我对裴照出招，你怕吗？','我吃饭。']){
         ctx.chat[0].mes=mes;assert.equal(expression(ctx,turn,facts,0).line,'');
     }
@@ -83,7 +85,7 @@ test('local variation keeps the same roll and skips incidental or absent people'
 });
 test('only recurrent explicitly present named supporting characters are eligible',()=>{
     const ctx=context('我问少主，你可愿意？');
-    ctx.chatMetadata={variables:{stat_data:{角色:{沈宴:{在场:true,别名:['少主']}}}}};
+    ctx.chatMetadata={variables:{stat_data:{角色:{沈宴:{在场:true,性格:'寡言',别名:['少主']}}}}};
     const facts=cardMeters(ctx,0);
     assert.equal(expression(ctx,turn,facts,0).line,'');
     ctx.chat.push({...ctx.chat[0]},{...ctx.chat[0]});
@@ -112,4 +114,44 @@ test('only the exact actor and item are protected',()=>{
     const state={entries:{a:one,b:{...one,who:'玩家'},c:{...one,name:'书'}}};
     assert.deepEqual(Object.keys(visibleState(ctx,state).entries),['b','c']);
     assert.equal(Object.keys(state.entries).length,3);
+});
+
+test('worldbook traits use d100 boundaries, chat overrides and floor locks',()=>{
+    const ctx=context('我向R老板求饶。');
+    ctx.chatMetadata={};
+    ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[
+        {content:'姓名：R老板\n性格：伪善、极度控制欲、施虐狂'}
+    ]}}};
+    const facts=cardMeters(ctx,0),t={...turn,token:'0000000000000045'};
+    const rates=()=>traitRates(ctx,'R老板',personalityList(ctx)[0]);
+    assert.deepEqual(rates().map(r=>r.rate),[70,90,60]);
+    const h=floorExpression(ctx,t,facts,0);
+    assert.equal(h.check.roll,70);assert.equal(h.check.hit,true);
+    assert.match(h.line,/具体行为体现施虐/);
+    assert.deepEqual(personalityRecord(ctx,facts,h).check,h.check);
+    assert.ok(setRate(ctx,'R老板','施虐',0));
+    assert.equal(rates()[0].rate,0);
+    assert.deepEqual(floorExpression(ctx,structuredClone(t),facts,0),h);
+    assert.ok(setRate(ctx,'R老板','施虐',null));
+    t.token='0000000000000046';
+    const miss=floorExpression(ctx,t,facts,0);
+    assert.equal(miss.check.roll,71);assert.equal(miss.check.hit,false);
+    assert.match(miss.line,/不触发施虐/);
+    assert.equal(setRate(ctx,'R老板','施虐',101),false);
+    setRate(ctx,'R老板','施虐',100);
+    assert.equal(traitRates(structuredClone(ctx),'R老板',{book:'施虐'})[0].rate,100);
+    assert.equal(traitRates(ctx,'其他人',{book:'施虐：35%'})[0].rate,35);
+    assert.equal(traitRates(ctx,'其他人',{book:'没有施虐倾向'}).length,0);
+    ctx.chat[0].mes='我向R老板问好。';
+    assert.equal(expression(ctx,t,facts,0).line,'');
+    ctx.chat[0].mes='我拒绝了R老板的命令。';
+    assert.equal(expression(ctx,t,facts,0).check.name,'控制欲');
+    ctx.chat[0].mes='R老板取消惩罚。';
+    assert.equal(expression(ctx,t,facts,0).line,'');
+    ctx.chat.push({mes:'R老板看向你。'},{is_user:true,mes:'我向他求饶。'});
+    assert.equal(expression(ctx,t,facts,2).check.name,'施虐');
+    ctx.characters[0].data.character_book.entries.push({content:'姓名：沈先生\n性格：善良'});
+    ctx.chat[1].mes='R老板和沈先生看向你。';
+    assert.equal(expression(ctx,t,facts,2).line,'');
+    assert.deepEqual(t.dice,[7,8]);
 });

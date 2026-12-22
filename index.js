@@ -2,7 +2,7 @@ import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
-import {expression} from './expression.js';
+import {floorExpression} from './expression.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
@@ -654,10 +654,10 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         }
         const index=playerIndex(ctx);
         const facts=cardMeters(ctx,index);
-        const hint=expression(ctx,turn,facts,index);
-        log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'表达 · '+hint.reason);
+        const hint=floorExpression(ctx,turn,facts,index);
+        log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
-        const prompt=hint.line?'【表达参考】'+hint.line+'\n'+basePrompt:basePrompt;
+        const prompt=hint.line?'【本楼行为】'+hint.line+'\n'+basePrompt:basePrompt;
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];

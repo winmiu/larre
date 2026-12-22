@@ -1,3 +1,4 @@
+import {traitRates,setRate,checkText} from './trait-check.js';
 import {castFor,isScenario} from './cast.js';
 import {cardMeters,mainName,named} from './scene-data.js';
 
@@ -7,7 +8,7 @@ function clean(value){
     const line=value.trim();
     return line.length>480?line.slice(0,479)+'…':line;
 }
-function traitsFor(ctx,facts,who){
+export function traitsFor(ctx,facts,who){
     const card=ctx.characters?.[ctx.characterId];
     const source=card?.data??card;
     const labelled=String(source?.description??'').match(/(?:^|\n)\s*(?:性格|性格特点|人物性格|personality)\s*[:：]\s*([^\r\n]+)/i);
@@ -28,7 +29,8 @@ function selected(msg){
 export function personalityRecord(ctx,facts,hint){
     const who=hint.who || (isScenario(mainName(ctx))?'':mainName(ctx));
     if(!who || typeof who!=='string')return null;
-    const row={who:who.slice(0,80),cue:hint.hint||'',reason:hint.who?'':hint.reason};
+    const row={who:who.slice(0,80),cue:hint.hint||'',reason:hint.hint?'':hint.reason};
+    if(hint.check)row.check={...hint.check};
     const traits=traitsFor(ctx,facts,who);
     const end=ctx.chat.findLastIndex(m=>m?.is_user);
     if(!traits.original && !traits.current)return row;
@@ -98,29 +100,50 @@ export function bindPersonality(root,context){
         if(current && current!==original)block('MVU 性格',current);
         if(!original && !current && !person.book)block(saved?'上次记录的性格':'性格资料',
             saved?.current || saved?.original || '未读取到明确的性格字段。');
-        if(!latest){body.append(el('p','从下一次启用 larre 生成回复时开始记录。','lr-help'));return;}
-        const label=r=>r.cue || (r.reason?'沿用原设 · '+r.reason:'沿用原设');
-        block('最近表达 · #'+latest.floor,label(latest));
-        const history=rows.filter(r=>r.cue || r.traits);
+        const ctx=context(),rates=traitRates(ctx,person.who,person);
+        if(rates.length){
+            const box=el('article','','lr-trait-card');
+            box.append(el('strong','触发概率'),el('small','仅相关场景掷 d100，点数 ≤ 阈值即命中。'));
+            for(const rule of rates){
+                const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
+                input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.value=rule.rate;
+                input.setAttribute('aria-label',rule.name+'触发概率');input.disabled=!ctx.chatMetadata;
+                input.addEventListener('change',()=>{
+                    if(context().chatMetadata!==ctx.chatMetadata)return;
+                    const value=input.value===''?null:input.valueAsNumber;
+                    if(!setRate(ctx,person.who,rule.name,value)){input.value=rule.rate;return;}
+                    const updated=traitRates(ctx,person.who,person).find(r=>r.name===rule.name);
+                    source.textContent=updated.source;input.value=rule.rate=updated.rate;
+                });
+                line.append(el('span',rule.name),source,input,el('span','%'));box.append(line);
+            }
+            box.append(el('small','本局生效，清空恢复。改动从新楼或手动重掷开始。'));
+            body.append(box);
+        }else if(original || current || person.book)body.append(el('small','暂无可识别的特质，沿用原设。','lr-help'));
+        if(!latest){body.append(el('p','暂无记录，遇到相关场景时自动检定。','lr-help'));return;}
+        const label=r=>r.check?checkText(r.check)+'\n'+r.cue:r.cue || r.reason || '沿用原设';
+        block('最近记录 · #'+latest.floor,label(latest));
+        const history=rows.filter(r=>r.check || r.cue || r.traits);
         if(history.length){
             const details=el('details','','lr-trait-history');
-            details.append(el('summary','设定与表达提示 · '+history.length));
+            details.append(el('summary','设定与检定记录 · '+history.length));
             for(const r of history.reverse()){
                 const item=el('div','','lr-trait-item');
                 item.append(el('strong','#'+r.floor));
                 if(r.traits?.original)item.append(el('div','原卡 · '+r.traits.original));
                 if(r.traits?.current)item.append(el('div','MVU · '+r.traits.current));
-                if(r.cue)item.append(el('div',r.cue));
+                if(r.check || r.cue)item.append(el('div',label(r)));
                 details.append(item);
             }
             body.append(details);
         }
-        body.append(el('small','表达提示只供本楼参考，不改变原卡性格。','lr-help'));
+        body.append(el('small','检定只影响本楼行为，不修改角色卡。','lr-help'));
     }
     select.addEventListener('change',draw);
     return ()=>{
         if(panel.hidden)return;
         const ctx=context(),key=JSON.stringify([ctx.chatId,ctx.groupId,ctx.characterId]);
+        if(key===chatKey && panel.contains(document.activeElement) && document.activeElement.matches('.lr-trait-rate input'))return;
         const previous=key===chatKey?select.value:'';
         chatKey=key;people=personalityList(ctx);
         select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));

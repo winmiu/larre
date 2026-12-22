@@ -162,6 +162,9 @@
 #larre-root .lr-trait-card { margin:10px 0; padding:10px 12px; border-radius:10px; background:var(--lr-control); line-height:1.65; white-space:pre-wrap; }
 #larre-root #lr-personality strong { display:block; font-size:.92em; margin-bottom:4px; color:var(--lr-highlight); }
 #larre-root .lr-trait-history summary { padding:9px 0; cursor:pointer; }
+#larre-root .lr-trait-rate { display:grid; grid-template-columns:minmax(0,1fr) auto 4.2em auto; align-items:center; gap:6px; margin:6px 0; }
+#larre-root .lr-trait-rate input { width:100%; min-width:0; padding:4px; text-align:center; border:1px solid var(--lr-edge); border-radius:7px; font-size:16px; }
+#larre-root .lr-trait-rate small { opacity:.8; }
 #larre-root .lr-trait-item { border-top:1px solid var(--lr-edge); padding:9px 0; line-height:1.65; white-space:pre-wrap; }
 #larre-root #lr-dice { line-height:1.8; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 #larre-root #lr-dice-summary, #larre-root #lr-dice-types div { white-space:pre-line; }
