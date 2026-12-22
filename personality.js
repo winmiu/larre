@@ -11,7 +11,7 @@ function clean(value){
 export function traitsFor(ctx,facts,who){
     const card=ctx.characters?.[ctx.characterId];
     const source=card?.data??card;
-    const labelled=String(source?.description??'').match(/(?:^|\n)\s*(?:性格|性格特点|人物性格|personality)\s*[:：]\s*([^\r\n]+)/i);
+    const labelled=String(source?.description??'').match(/(?:^|\n)\s*(?:主要性格|核心性格|性格核心|核心特质|性格|性格特点|人物性格|personality)\s*[:：]\s*([^\r\n]+)/i);
     const original=who===mainName(ctx)?clean(source?.personality)||clean(card?.personality)||clean(labelled?.[1]):'';
     const current=clean(facts.actors.get(who)?.traits);
     return {original,current};
@@ -103,11 +103,11 @@ export function bindPersonality(root,context){
         const ctx=context(),rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','触发概率'),el('small','仅相关场景掷 d100，点数 ≤ 阈值即命中。'));
+            box.append(el('strong','性格表现概率'),el('small','每人一个概率。命中后，仅在合适的情境中突出原设。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.value=rule.rate;
-                input.setAttribute('aria-label',rule.name+'触发概率');input.disabled=!ctx.chatMetadata;
+                input.setAttribute('aria-label',rule.name+'表现概率');input.disabled=!ctx.chatMetadata;
                 input.addEventListener('change',()=>{
                     if(context().chatMetadata!==ctx.chatMetadata)return;
                     const value=input.value===''?null:input.valueAsNumber;
@@ -119,7 +119,7 @@ export function bindPersonality(root,context){
             }
             box.append(el('small','本局生效，清空恢复。改动从新楼或手动重掷开始。'));
             body.append(box);
-        }else if(original || current || person.book)body.append(el('small','暂无可识别的特质，沿用原设。','lr-help'));
+        }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
         if(!latest){body.append(el('p','暂无记录，遇到相关场景时自动检定。','lr-help'));return;}
         const label=r=>r.check?checkText(r.check)+'\n'+r.cue:r.cue || r.reason || '沿用原设';
         block('最近记录 · #'+latest.floor,label(latest));

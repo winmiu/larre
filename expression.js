@@ -17,7 +17,7 @@ export function expression(ctx,turn,facts,index){
     const text=String(ctx.chat[index]?.mes??'').trim();
     if(!text || indirect.test(text) || mechanics.test(text) || text.length>1200)return skip('非明确对话');
     const signature=stringHash(text);
-    if(turn.traitDecision?.signature===signature && turn.traitDecision.token===turn.token)return turn.traitDecision.result;
+    if(turn.traitDecision?.primary===true && turn.traitDecision.signature===signature && turn.traitDecision.token===turn.token)return turn.traitDecision.result;
     const main=isScenario(mainName(ctx))?'':mainName(ctx);
     const candidates=[];
     const book=castFor(ctx);
@@ -61,16 +61,18 @@ export function expression(ctx,turn,facts,index){
     if(candidates.length!==1 || !candidates[0].eligible)return skip('无明确主要互动对象');
     const who=candidates[0].who;
     const person={...traitsFor(ctx,facts,who),book:book.get(who)?.traits};
-    const check=checkTrait(ctx,who,person,text,turn.token);
-    if(!check)return {...skip('没有匹配本场景的性格特质'),who};
-    const hint=check.hit?check.action:'本楼不触发'+check.name+'，不反转性格';
-    const line=who+'：'+(check.hit?'本楼须用符合原设的具体行为体现'+check.name+'（'+check.action+'），勿只写念头或标签':'本楼不触发'+check.name+'，其余依原设')+'；不改检定成败，不替玩家行动，不显示判词。';
+    const check=checkTrait(ctx,who,person,turn.token);
+    if(!check)return {...skip('未读取到主要性格'),who};
+    const hint=check.hit?'情境合适时突出原设行为':'自然延续原设，不额外强调';
+    const primary=[person.current,person.book,person.original].find(v=>v?.trim()).trim().replace(/\s+/g,' ');
+    const ref=primary.length<=120 && !/[<>{}]/.test(primary)?'「'+primary+'」':'（沿用原卡和当前设定）';
+    const line=check.hit?who+'：仅当场景相关，从原有主要性格'+ref+'中自然体现一处具体言行，遵守原有条件和人物变化；不造事、不改成败、不显示判词。':'';
     return {who,check,hint,line,reason:who+' · '+checkText(check)+' · '+hint};
 }
 
 // Lock only recognised checks; the token changes on an explicit reroll.
 export function floorExpression(ctx,turn,facts,index){
     const result=expression(ctx,turn,facts,index);
-    if(result.check)turn.traitDecision={token:turn.token,signature:stringHash(String(ctx.chat[index].mes??'').trim()),result};
+    if(result.check)turn.traitDecision={primary:true,token:turn.token,signature:stringHash(String(ctx.chat[index].mes??'').trim()),result};
     return result;
 }
