@@ -184,3 +184,34 @@ test('adaptive receipts preserve accounting, no universal threshold or invented 
         assert.equal(traitRates(ctx,'裴照',{book,current:'克制'})[0].rate,rate);
     }
 });
+
+test('implicit interaction selects only the participating worldbook actor, preserving the ledger',()=>{
+    const ctx=context('我摇摇头。');
+    ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[
+        {content:'姓名：R老板\n性格：谨慎'}, {content:'姓名：沈先生\n性格：沉默'}
+    ]}}};
+    ctx.chat.unshift({mes:'<content>他递过来一张纸。</content><status_panel>[R老板态度|平静][沈先生态度|平静]</status_panel>'});
+    const facts=cardMeters(ctx,1);
+    for(const v of ['1:10','2:9','X','4:99','']){
+        const t=structuredClone(turn),h=floorExpression(ctx,t,facts,1);
+        assert.equal(h.options.length,2);
+        const p={turn:t,personality:null,log(){}};
+        const msg={mes:'正文'+(v?'<!--LP-'+t.token+' '+v+' -->':'')+'<!--LR-'+t.token+' test -->'};
+        settleTrait(msg,p);
+        assert.equal(readRecord(msg.mes,t.token).body,'正文');
+        if(v==='1:10'||v==='2:9'){
+            const who=v==='1:10'?'R老板':'沈先生';
+            assert.equal(p.personality.who,who);
+            assert.equal(p.personality.check.hit,v==='1:10');
+            assert.equal(floorExpression(ctx,t,facts,1).who,who);
+            ctx.chat.push({mes:'正文',extra:{larrePersonality:p.personality}});
+            assert.deepEqual(personalityList(ctx).filter(a=>a.rows.length).map(a=>a.who),[who]);
+            ctx.chat.pop();
+        }else{
+            assert.equal(p.personality,null);
+            assert.match(t.traitDecision.status,v==='X'?/无需/:/无法核对/);
+        }
+    }
+    facts.actors.set('R老板',{present:false});
+    assert.deepEqual(expression(ctx,turn,facts,1).options.map(o=>o.who),['沈先生']);
+});

@@ -42,7 +42,7 @@ export function expression(ctx,turn,facts,index){
     // Resolve a pronoun only within a single unambiguous, immediately preceding scene.
     if(!candidates.length && !ctx.groupId && /(?:向|对|看着|望着|问|求|拒绝了?)[他她你]|^[“「『]?[他她你]/.test(text)){
         const prior=ctx.chat.slice(0,index).findLast(m=>!m.is_system);
-        const tail=prior && !prior.is_user?String(prior.mes??'').slice(-360):'';
+        const tail=prior && !prior.is_user?String(prior.mes??'').split(/<status_panel\b/i)[0].slice(-360):'';
         const active=new Set();
         for(const [who,a] of book){
             if(named(who) && facts.actors.get(who)?.present!==false && addressed(tail,[who,...a.aliases]))active.add(who);
@@ -57,6 +57,34 @@ export function expression(ctx,turn,facts,index){
         const prior=ctx.chat.slice(0,index).findLast(m=>!m.is_user && !m.is_system);
         if(lead?.present===true || prior?.name===main && !indirect.test(String(prior.mes??'').slice(-120)))
             candidates.push({who:main,eligible:true});
+    }
+    if(!candidates.length && !ctx.groupId){
+        const prior=ctx.chat.slice(0,index).findLast(m=>!m.is_system);
+        const raw=prior && !prior.is_user?String(prior.mes??''):'';
+        const body=raw.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i)?.[1]??raw.split(/<status_panel\b/i)[0].replace(/<story_prep>[\s\S]*?<\/story_prep>/gi,'');
+        const panel=raw.match(/<status_panel\b[^>]*>([\s\S]*?)<\/status_panel>/i)?.[1]??'';
+        const pool=[];
+        for(const [who,a] of book){
+            const actor=facts.actors.get(who);
+            if(!named(who)||actor?.present===false)continue;
+            const names=[who,...a.aliases,...(actor?.aliases??[])].filter(Boolean);
+            if(names.some(n=>body.includes(n)) || actor?.present===true || names.some(n=>panel.includes(n)))pool.push(who);
+        }
+        if(pool.length>3)return skip('候选人物过多，未能确认本楼互动对象');
+        if(pool.length && (panel || pool.length===1)){
+            const options=pool.map(who=>{
+                const person={...traitsFor(ctx,facts,who),book:book.get(who).traits};
+                const check=checkTrait(ctx,who,person,turn.token);
+                const brief=[...new Set([person.book,person.current].filter(Boolean))].join('；').replace(/[<>{}\s]/g,' ').slice(0,64);
+                return {who,check,subject:who+'「'+brief+'」'};
+            }).filter(o=>o.check);
+            if(options.length){
+                const list=options.map((o,i)=>(i+1)+'.'+o.subject+(o.check.rate===null?'':'固定'+o.check.rate+'%')).join(' ');
+                const roll=options[0].check.roll;
+                const line=list+'。只选本楼实际互动且需性格判定的一人，状态栏不代表在场。依原设和情境先定阈值N(0-100)，骰点'+roll+'≤N才用具体言行体现，不改成败。末附<!--LP-'+turn.token+' 序号:N-->，填数字，无关或不明填X替代序号:N，不显示判词。';
+                return {options,line,reason:'待正文确认互动对象 · '+options.map(o=>o.who).join('、')};
+            }
+        }
     }
     if(candidates.length!==1 || !candidates[0].eligible)return skip('无明确主要互动对象');
     const who=candidates[0].who;
@@ -74,7 +102,7 @@ export function expression(ctx,turn,facts,index){
 // Lock only recognised checks; the token changes on an explicit reroll.
 export function floorExpression(ctx,turn,facts,index){
     const result=expression(ctx,turn,facts,index);
-    if(result.check)turn.traitDecision={adaptive:true,token:turn.token,signature:stringHash(String(ctx.chat[index].mes??'').trim()),result};
+    if(result!==turn.traitDecision?.result && (result.check || result.options))turn.traitDecision={adaptive:true,token:turn.token,signature:stringHash(String(ctx.chat[index].mes??'').trim()),result};
     return result;
 }
 
@@ -88,7 +116,8 @@ function fixed(check,subject){
 // Keep the optional personality receipt independent of the existing accounting format.
 export function settleTrait(msg,pending){
     const {turn,personality:row}=pending;
-    if(row?.check?.skip || row?.check?.rate!==null || !/^[a-f0-9]{16}$/i.test(turn.token))return false;
+    const choices=turn.traitDecision?.token===turn.token && turn.traitDecision.result?.options;
+    if((!choices && (row?.check?.skip || row?.check?.rate!==null)) || !/^[a-f0-9]{16}$/i.test(turn.token))return false;
     const pattern=new RegExp('<!--\\s*LP-'+turn.token+'\\s+([^<>]*?)\\s*-->','gi');
     const matches=[...String(msg.mes).matchAll(pattern)];
     const strip=v=>typeof v==='string'?v.replace(pattern,''):v;
@@ -99,6 +128,27 @@ export function settleTrait(msg,pending){
         if(msg.extra?.display_text)msg.extra.display_text=strip(msg.extra.display_text);
     }
     const value=matches.length===1?matches[0][1].trim().normalize('NFKC').toUpperCase():'';
+    if(choices){
+        const decision=turn.traitDecision;
+        const match=value.match(/^([1-3])\s*:\s*(100|[1-9]?\d)%?$/);
+        const chosen=match && choices[Number(match[1])-1];
+        pending.personality=null;
+        if(!chosen){
+            const reason=value==='X'?'正文确认本楼无需性格检定':'未收到有效的人物编号和阈值，无法核对';
+            if(value==='X')decision.result={line:'',reason};
+            decision.status=reason;
+            pending.log('性格 · '+reason);
+            return matches.length>0;
+        }
+        const {who,subject,check}=chosen;
+        const rate=check.rate??Number(match[2]);
+        const result=fixed({...check,rate,hit:check.roll<=rate},subject);
+        decision.result=result;
+        decision.status='已判定 '+who;
+        pending.personality={who,check:result.check,cue:result.hint};
+        pending.log('性格 · '+result.reason);
+        return true;
+    }
     const skip=value==='X';
     if(!skip && !/^(?:100|[1-9]?\d)%?$/.test(value)){
         row.check.missing=true;row.cue='保留本楼骰点';

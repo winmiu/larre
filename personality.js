@@ -120,7 +120,14 @@ export function bindPersonality(root,context){
             box.append(el('small','手填覆盖本局，清空恢复自动。改动从新楼或手动重掷开始。'));
             body.append(box);
         }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
-        if(!latest){body.append(el('p','暂无记录，遇到相关场景时自动检定。','lr-help'));return;}
+        const player=ctx.chat?.findLast(m=>m.is_user);
+        const decision=player?.extra?.larreDiceFloorV2?.traitDecision;
+        const status=decision?.status || (decision?.result?.options?'等待正文确认互动对象':'');
+        if(status)body.append(el('p','本楼 · '+status,'lr-help'));
+        if(!latest){
+            body.append(el('p','尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
+            return;
+        }
         const label=r=>r.check?checkText(r.check)+'\n'+r.cue:r.cue || r.reason || '沿用原设';
         block('最近记录 · #'+latest.floor,label(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);

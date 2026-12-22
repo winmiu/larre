@@ -6,7 +6,7 @@
   "js": "index.js",
   "css": "style.css",
   "author": "winmiu",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "release_notes": "修bug",
   "generate_interceptor": "LarreDiceIndependentInterceptor",
   "hooks": {
