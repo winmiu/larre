@@ -24,12 +24,27 @@ function selected(msg){
     return typeof rec?.who==='string' && rec.who?rec:null;
 }
 
+// Only the selected swipe before the current player turn can carry a decision.
+export function intentText(value){
+    return typeof value==='string' && /^[\p{L}\p{N}，、· ]{1,18}$/u.test(value)?value.trim():'';
+}
+export function lastIntent(ctx,index,who){
+    for(let i=index-1;i>=0;i--){
+        const msg=ctx.chat[i];
+        if(!msg || msg.is_user || msg.is_system)continue;
+        const row=selected(msg);
+        if(row?.who===who && Object.hasOwn(row,'intent'))return intentText(row.intent);
+    }
+    return '';
+}
+
 // Store only the actor, the local cue, and changed traits on the selected reply.
 // Older chats have no cue history. Never infer it from generated prose.
 export function personalityRecord(ctx,facts,hint){
     const who=hint.who || (isScenario(mainName(ctx))?'':mainName(ctx));
     if(!who || typeof who!=='string')return null;
     const row={who:who.slice(0,80),cue:hint.hint||'',reason:hint.hint?'':hint.reason};
+    if(Object.hasOwn(hint,'intent'))row.intent=hint.intent;
     if(hint.check)row.check={...hint.check};
     const traits=traitsFor(ctx,facts,who);
     const end=ctx.chat.findLastIndex(m=>m?.is_user);
@@ -103,7 +118,7 @@ export function bindPersonality(root,context){
         const ctx=context(),rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','性格表现概率'),el('small','优先读世界书。未写明统一概率时，结合原设和本楼情境判定。'));
+            box.append(el('strong','行为选择概率'),el('small','有新选择才判。优先读世界书，结合人物经历和情境调整。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';
@@ -129,6 +144,8 @@ export function bindPersonality(root,context){
             return;
         }
         const label=r=>r.check?checkText(r.check)+'\n'+r.cue:r.cue || r.reason || '沿用原设';
+        const ongoing=rows.findLast(r=>Object.hasOwn(r,'intent'))?.intent;
+        if(ongoing)block('当前决定',ongoing);
         block('最近记录 · #'+latest.floor,label(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);
         if(history.length){
@@ -144,7 +161,7 @@ export function bindPersonality(root,context){
             }
             body.append(details);
         }
-        body.append(el('small','检定只影响本楼行为，不修改角色卡。','lr-help'));
+        body.append(el('small','延续未完的决定，遇到新变故再判，不修改角色卡。','lr-help'));
     }
     select.addEventListener('change',draw);
     return ()=>{

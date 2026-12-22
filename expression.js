@@ -1,5 +1,5 @@
 import {checkTrait,checkText} from './trait-check.js';
-import {traitsFor} from './personality.js';
+import {traitsFor,lastIntent,intentText} from './personality.js';
 import {stringHash} from './reply-audit.js';
 import {castFor,isScenario} from './cast.js';
 import {mainName,named} from './scene-data.js';
@@ -10,6 +10,17 @@ const indirect=/回忆|回想|听说|据说|提起|谈起|提到|梦见|想起|�
 const mechanics=/战斗|出招|攻击|偷袭|伤害|检定|判定|掷骰|骰子|系统指令|出戏|OOC/i;
 function addressed(s,names){
     return names.some(n=>n && s.includes(n) && !indirect.test(s));
+}
+function plan(ctx,index,turn,options,multi){
+    const list=options.map(({who,subject,check},i)=>{
+        const prior=lastIntent(ctx,index,who);
+        return (multi?(i+1)+'.':'')+subject+(check.rate===null?'':'定'+check.rate+'%')+(prior?'〔未完：'+prior+'〕':'');
+    }).join(' ');
+    const format=multi?'序号:N':'N';
+    const line=list+'。'+(multi?'限互动一人。':'')+'日常跳过，同一事件延续旧决定，勿复演。仅新抉择或变故按原设、关系和处境选反应定N(0-100)，重复降权。骰'+options[0].check.roll+'≤N用它，否则取另一合理反应。只写其一，不改成败。末附<!--LP-'+turn.token+' '+format+'|决定-->，限12字，跳过填X，事毕填'+(multi?'序号:':'')+'E。';
+    if(multi)return {options,line,reason:'待正文确认互动对象 · '+options.map(o=>o.who).join('、')};
+    const item=options[0];
+    return {...item,line,hint:'等待本楼选择',reason:item.who+' · 等待正文确认有无新抉择'};
 }
 export function expression(ctx,turn,facts,index){
     const skip=reason=>({line:'',reason});
@@ -58,6 +69,12 @@ export function expression(ctx,turn,facts,index){
         if(lead?.present===true || prior?.name===main && !indirect.test(String(prior.mes??'').slice(-120)))
             candidates.push({who:main,eligible:true});
     }
+    if(!candidates.length && !ctx.groupId && named(main) && lead?.present!==false && lastIntent(ctx,index,main) &&
+        ![...facts.actors].some(([n,a])=>n!==main && (a.present===true || text.includes(n)))){
+        const prev=ctx.chat.slice(0,index).findLast(m=>!m.is_system);
+        if(prev && !prev.is_user && prev.name===main && !indirect.test(String(prev.mes??'').slice(-160)))
+            candidates.push({who:main,eligible:true});
+    }
     if(!candidates.length && !ctx.groupId){
         const prior=ctx.chat.slice(0,index).findLast(m=>!m.is_system);
         const raw=prior && !prior.is_user?String(prior.mes??''):'';
@@ -75,14 +92,11 @@ export function expression(ctx,turn,facts,index){
             const options=pool.map(who=>{
                 const person={...traitsFor(ctx,facts,who),book:book.get(who).traits};
                 const check=checkTrait(ctx,who,person,turn.token);
-                const brief=[...new Set([person.book,person.current].filter(Boolean))].join('；').replace(/[<>{}\s]/g,' ').slice(0,64);
+                const brief=[...new Set([person.book,person.current].filter(Boolean))].map(v=>v.slice(0,person.current?22:40)).join('；').replace(/[<>{}\s]/g,' ');
                 return {who,check,subject:who+'「'+brief+'」'};
             }).filter(o=>o.check);
             if(options.length){
-                const list=options.map((o,i)=>(i+1)+'.'+o.subject+(o.check.rate===null?'':'固定'+o.check.rate+'%')).join(' ');
-                const roll=options[0].check.roll;
-                const line=list+'。只选本楼实际互动且需性格判定的一人，状态栏不代表在场。依原设和情境先定阈值N(0-100)，骰点'+roll+'≤N才用具体言行体现，不改成败。末附<!--LP-'+turn.token+' 序号:N-->，填数字，无关或不明填X替代序号:N，不显示判词。';
-                return {options,line,reason:'待正文确认互动对象 · '+options.map(o=>o.who).join('、')};
+                return plan(ctx,index,turn,options,true);
             }
         }
     }
@@ -92,11 +106,9 @@ export function expression(ctx,turn,facts,index){
     const check=checkTrait(ctx,who,person,turn.token);
     if(!check)return {...skip('未读取到主要性格'),who};
     const raw=[...new Set([person.book,person.current,person.original].filter(v=>v?.trim()))];
-    const ref=raw.map(v=>v.replace(/[<>{}\s]+/g,' ').trim()).map(v=>v.length>160?v.slice(0,159)+'…':v).join('；').slice(0,220);
+    const ref=raw.map(v=>v.replace(/[<>{}\s]+/g,' ').trim().slice(0,Math.floor(96/raw.length))).join('；');
     const subject=who+'「'+(ref||'详见原设')+'」';
-    if(check.rate!==null)return fixed(check,subject);
-    const line=subject+'：据世界书、现状和本楼情境先定表现阈值N(0-100整数，适用原设概率优先，勿按骰点倒推)，无关或依据不足用X。仅当骰点'+check.roll+'不大于N时才以具体言行突出原性格，不改成败。回复末独立附<!--LP-'+turn.token+' N-->，N换数字或X，不写入正文。';
-    return {who,check,subject,hint:'按原设与场景判定',line,reason:who+' · '+checkText(check)};
+    return plan(ctx,index,turn,[{who,check,subject}],false);
 }
 
 // Lock only recognised checks; the token changes on an explicit reroll.
@@ -106,18 +118,12 @@ export function floorExpression(ctx,turn,facts,index){
     return result;
 }
 
-function fixed(check,subject){
-    const who=check.who;
-    const hint=check.skip?'沿用原设':check.hit?'情境合适时突出原设行为':'自然延续原设，不额外强调';
-    const line=check.hit?subject+'：仅当场景相关，依原设自然体现一处具体言行，不造事、不改成败、不显示判词。':'';
-    return {who,check,hint,line,reason:who+' · '+checkText(check)+' · '+hint};
-}
-
 // Keep the optional personality receipt independent of the existing accounting format.
 export function settleTrait(msg,pending){
     const {turn,personality:row}=pending;
-    const choices=turn.traitDecision?.token===turn.token && turn.traitDecision.result?.options;
-    if((!choices && (row?.check?.skip || row?.check?.rate!==null)) || !/^[a-f0-9]{16}$/i.test(turn.token))return false;
+    const decision=turn.traitDecision, request=decision?.result;
+    if(!decision || decision.token!==turn.token || !request?.line?.includes('<!--LP-'+turn.token+' ') || !/^[a-f0-9]{16}$/i.test(turn.token))return false;
+    const choices=request.options;
     const pattern=new RegExp('<!--\\s*LP-'+turn.token+'\\s+([^<>]*?)\\s*-->','gi');
     const matches=[...String(msg.mes).matchAll(pattern)];
     const strip=v=>typeof v==='string'?v.replace(pattern,''):v;
@@ -127,39 +133,33 @@ export function settleTrait(msg,pending){
         if(msg.swipes?.[i])msg.swipes[i]=strip(msg.swipes[i]);
         if(msg.extra?.display_text)msg.extra.display_text=strip(msg.extra.display_text);
     }
-    const value=matches.length===1?matches[0][1].trim().normalize('NFKC').toUpperCase():'';
-    if(choices){
-        const decision=turn.traitDecision;
-        const match=value.match(/^([1-3])\s*:\s*(100|[1-9]?\d)%?$/);
-        const chosen=match && choices[Number(match[1])-1];
-        pending.personality=null;
-        if(!chosen){
-            const reason=value==='X'?'正文确认本楼无需性格检定':'未收到有效的人物编号和阈值，无法核对';
-            if(value==='X')decision.result={line:'',reason};
-            decision.status=reason;
-            pending.log('性格 · '+reason);
-            return matches.length>0;
-        }
-        const {who,subject,check}=chosen;
-        const rate=check.rate??Number(match[2]);
-        const result=fixed({...check,rate,hit:check.roll<=rate},subject);
-        decision.result=result;
-        decision.status='已判定 '+who;
-        pending.personality={who,check:result.check,cue:result.hint};
-        pending.log('性格 · '+result.reason);
-        return true;
-    }
-    const skip=value==='X';
-    if(!skip && !/^(?:100|[1-9]?\d)%?$/.test(value)){
-        row.check.missing=true;row.cue='保留本楼骰点';
+    const value=matches.length===1?matches[0][1].trim().normalize('NFKC'):'';
+    const match=value.match(/^(?:([1-3])\s*:\s*)?((?:100|[1-9]?\d)%?|X|E)(?:\s*\|\s*(.+))?$/i);
+    const code=match?.[2]?.toUpperCase();
+    const skip=code==='X',ended=code==='E';
+    const actor=choices?choices[Number(match?.[1])-1]:request;
+    if(choices)pending.personality=null;
+    if(!match || (!choices && match[1]) || (!actor && !(skip && !match[1]))){
+        decision.status='未收到有效的行为选择，无法核对，保留原决定';
+        if(!choices && row){row.check={...row.check,rate:null,hit:null,missing:true};row.cue='保留原决定';}
+    }else if(!actor){
+        decision.status='本楼无需新判定，沿用剧情';
+        decision.result={line:'',reason:decision.status};
     }else{
-        const rate=skip?null:parseInt(value,10);
-        const check={...row.check,skip,rate,source:'随剧情',hit:skip?null:row.check.roll<=rate};
-        const decision=turn.traitDecision;
-        const result=fixed(check,decision.result.subject);
+        const {who,check:base}=actor;
+        const rate=skip||ended?null:base.rate??parseInt(code,10);
+        const check={...base,skip:skip||ended,rate,hit:rate===null?null:base.roll<=rate};
+        const intent=rate===null || /^(?:实际)?决定$/.test(match[3]??'')?'':intentText(match[3]);
+        const hint=ended?'原决定已结束':skip?'无新抉择，沿用剧情':intent?'决定 · '+intent:'未收到有效决定摘要，保留原决定';
+        const line=intent?who+'本楼已决定「'+intent+'」，沿用该选择，不重复表演，不改成败。':'';
+        const result={who,check,line,hint,reason:who+' · '+checkText(check)+' · '+hint};
+        if(intent||ended)result.intent=intent;
         decision.result=result;
-        row.check={...check};row.cue=result.hint;
+        decision.status=who+' · '+hint;
+        pending.personality=Object.assign(choices?{}:row??{},{who,check,cue:hint});
+        if(intent||ended)pending.personality.intent=intent;
     }
-    pending.log('性格 · '+row.who+' · '+checkText(row.check));
+    pending.log('行为 · '+(decision.result===request?decision.status:decision.result.reason));
     return matches.length>0;
 }
+

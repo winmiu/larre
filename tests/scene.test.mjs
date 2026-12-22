@@ -136,14 +136,14 @@ test('worldbook traits use d100 boundaries, chat overrides and floor locks',()=>
     t.token='0000000000000046';
     const miss=floorExpression(ctx,t,facts,0);
     assert.equal(miss.check.roll,71);assert.equal(miss.check.hit,false);
-    assert.equal(miss.line,'');
+    assert.match(miss.line,/定70%.*另一合理反应/);
     assert.equal(setRate(ctx,'R老板','主要性格',101),false);
     setRate(ctx,'R老板','主要性格',100);
     assert.equal(traitRates(structuredClone(ctx),'R老板',{book:'施虐'})[0].rate,100);
     assert.equal(traitRates(ctx,'其他人',{book:'施虐：35%'})[0].rate,35);
     assert.equal(traitRates(ctx,'其他人',{}).length,0);
     ctx.chat[0].mes='我向R老板问好。';
-    assert.match(expression(ctx,t,facts,0).line,/仅当场景相关/);
+    assert.match(expression(ctx,t,facts,0).line,/日常跳过/);
     ctx.chat.push({mes:'R老板看向你。'},{is_user:true,mes:'我向他求饶。'});
     assert.equal(expression(ctx,t,facts,2).check.name,'主要性格');
     ctx.characters[0].data.character_book.entries.push({content:'姓名：沈先生\n性格：善良'});
@@ -214,4 +214,57 @@ test('implicit interaction selects only the participating worldbook actor, prese
     }
     facts.actors.set('R老板',{present:false});
     assert.deepEqual(expression(ctx,turn,facts,1).options.map(o=>o.who),['沈先生']);
+});
+
+test('decisions follow active swipe and actor, persist through skips, expire on closure',()=>{
+    const ctx=context(), prior='暂时放任暗中观察';
+    function run(value){
+        const index=ctx.chat.length-1,t=structuredClone(turn),facts=cardMeters(ctx,index);
+        const h=floorExpression(ctx,t,facts,index);
+        const p={turn:t,personality:personalityRecord(ctx,facts,h),log(){}};
+        const msg={name:'裴照',mes:'正文<!--LP-'+t.token+' '+value+'-->'};
+        settleTrait(msg,p);
+        assert.equal(msg.mes,'正文');
+        msg.extra={larrePersonality:p.personality};
+        ctx.chat.push(msg);
+        return {h,msg,t};
+    }
+    const {msg,t}=run('9|'+prior);
+    assert.equal(msg.extra.larrePersonality.check.hit,false);
+    assert.ok(expression(ctx,t,cardMeters(ctx,0),0).line.includes(prior));
+    msg.swipe_info=[{extra:msg.extra},{extra:{larrePersonality:{who:'裴照',intent:'直接询问'}}}];
+    msg.swipe_id=1;
+    ctx.chat.push({is_user:true,mes:'我问裴照，接下来呢？'});
+    const view=()=>expression(ctx,turn,cardMeters(ctx,2),2).line;
+    assert.match(view(),/直接询问/);assert.ok(!view().includes(prior));
+    msg.swipe_id=0;assert.ok(view().includes(prior));
+    for(let i=0;i<14;i++){
+        const {h}=run('X');
+        assert.ok(h.line.includes(prior));assert.ok(h.line.length<220);
+        ctx.chat.push({is_user:true,mes:'我点点头。'});
+    }
+    assert.ok(run('35|改为直接谈判').h.line.includes(prior));
+    ctx.chat.push({is_user:true,mes:'裴照，谈完了。'});
+    assert.match(run('E').h.line,/改为直接谈判/);
+    ctx.chat.push({is_user:true,mes:'裴照，明天见。'});
+    assert.doesNotMatch(run('X').h.line,/未完/);
+});
+test('multi-person choice locks a single short decision and ignores other characters',()=>{
+    const ctx=context('我摇头。');
+    ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[
+        {content:'姓名：甲某\n性格：谨慎'}, {content:'姓名：乙某\n性格：沉默'}
+    ]}}};
+    const panel='<status_panel>甲某 乙某</status_panel>';
+    ctx.chat.unshift({mes:panel});
+    const t=structuredClone(turn),h=floorExpression(ctx,t,cardMeters(ctx,1),1);
+    const p={turn:t,personality:null,log(){}};
+    const msg={mes:panel+'<!--LP-'+t.token+' 2:50|先观察-->'};
+    settleTrait(msg,p);
+    assert.equal(p.personality.who,'乙某');
+    ctx.chat.push({...msg,extra:{larrePersonality:p.personality}},{is_user:true,mes:'我想了想。'});
+    assert.match(expression(ctx,turn,cardMeters(ctx,3),3).line,/乙某「沉默」〔未完：先观察〕/);
+    ctx.chat[3].mes='我问甲某。';
+    assert.doesNotMatch(expression(ctx,turn,cardMeters(ctx,3),3).line,/先观察/);
+    ctx.chat.splice(2,1);
+    assert.doesNotMatch(expression(ctx,turn,cardMeters(ctx,2),2).line,/先观察/);
 });
