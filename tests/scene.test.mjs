@@ -5,6 +5,42 @@ import {expression} from '../expression.js';
 import {personalityList,personalityRecord} from '../personality.js';
 import {nativeMeters} from '../rpg-sheets.js';
 import {prepareInline,settleInline} from '../rpg-host.js';
+import {readRecord} from '../story-turn.js';
+import {recoverFloor,recoverable} from '../recover.js';
+import {stringHash} from '../reply-audit.js';
+
+test('worldbook names and explicit aliases replace scenario title without exposing unrelated entries',()=>{
+    const ctx=context('我问沈先生，能谈谈吗？');
+    ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[
+        {content:'姓名: 未知\n代称: 沈先生\n性格核心:\n 核心特质: 守信、寡言\n 秘密: 禁止展示'},
+        {content:'- 姓名：未知，代称为「青总」\n- 性格：风趣'},
+        {content:'姓名：李掌柜\n性格：谨慎',disable:true},
+        {content:'姓名：其他角色\n性格：不应显示'}
+    ]}}};
+    ctx.chat.unshift({mes:'青总走近了。李掌柜不在。',extra:{larrePersonality:{who:'城市模拟器'}}});
+    const list=personalityList(ctx);
+    assert.deepEqual(list.map(p=>p.who),['沈先生','青总']);
+    assert.equal(list[0].book,'守信、寡言');
+    assert.equal(expression(ctx,turn,cardMeters(ctx,1),1).who,'沈先生');
+});
+
+test('missing separator accepts just the matching token, repairs once and never rerolls',()=>{
+    const t=structuredClone(turn),ctx=context('等了一会。'),profile={rpgMode:'plus',rpgPages:['profile']};
+    const frame=prepareInline(ctx,t,profile,()=>.5);
+    const mes='正文<!--LR'+t.token+' {"skip":"等待","seconds":480,"effects":[["饱食","饱食",43]]} -->尾注';
+    assert.equal(readRecord(mes,'0123456789abcdef'),null);
+    assert.equal(readRecord(mes,t.token).body,'正文尾注');
+    const report={supply:{source:'inline'},token:t.token,reason:'未记账'};
+    t.campaignIssue={scope:frame.scope.key,text:frame.text,body:stringHash(mes),base:frame.state.head};
+    const reply={mes,swipe_id:0,swipes:[mes],swipe_info:[{extra:{larreDiceReports:{plus:report}}}]};
+    ctx.chat.push(reply);
+    const dice=JSON.stringify(t.campaignDice);
+    reply.mes+='x';assert.equal(recoverable(ctx,t,profile),null);reply.mes=mes;
+    const receipt=recoverFloor(ctx,t,profile);
+    assert.equal(receipt.seconds,480);assert.equal(receipt.changes[0].value,43);
+    assert.equal(reply.swipes[0],'正文尾注');assert.equal(JSON.stringify(t.campaignDice),dice);
+    assert.throws(()=>recoverFloor(ctx,t,profile),/不匹配/);
+});
 
 const turn={token:'0000000000000009',dice:[7,8],events:{items:[]},reactions:{items:[]}};
 test('personality records follow the selected reply and only store changed traits',()=>{

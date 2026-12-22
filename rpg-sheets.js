@@ -1,3 +1,4 @@
+import {collectCast} from './cast.js';
 import {snapshotFor,canonical} from './scene-data.js';
 // The keys and table names are the interchange format used by the reference card.
 export const pages = [
@@ -126,7 +127,11 @@ export async function currentTables(ctx,selected) {
     const cards = ctx.groupId
         ? (ctx.groups?.find(g=>String(g.id)===String(ctx.groupId))?.members ?? []).map(avatar=>ctx.characters?.find(c=>c.avatar===avatar)).filter(Boolean)
         : [ctx.characters?.[ctx.characterId]].filter(Boolean);
-    for (const card of cards) collectTables(card.data?.character_book?.entries,output,selected);
+    const cast=new Map();
+    for (const card of cards){
+        collectCast(card.data?.character_book?.entries,cast);
+        collectTables(card.data?.character_book?.entries,output,selected);
+    }
     const helper = globalThis.TavernHelper;
     const books = new Set([ctx.chatMetadata?.world_info,...cards.map(c=>c.data?.extensions?.world)].filter(Boolean));
     let partial = false;
@@ -142,8 +147,9 @@ export async function currentTables(ctx,selected) {
             if (typeof ctx.loadWorldInfo === 'function') book = await ctx.loadWorldInfo(name);
             if (!book && helper?.getWorldbook) book = await helper.getWorldbook(name);
             if (!book) { partial = true; continue; }
+            collectCast(book.entries && typeof book.entries !== 'function' ? book.entries : book,cast);
             collectTables(book.entries && typeof book.entries !== 'function' ? book.entries : book,output,selected);
         } catch { partial = true; }
     }
-    return {tables:output,partial};
+    return {tables:output,partial,cast};
 }

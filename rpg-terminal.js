@@ -1,4 +1,6 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
+import {rememberCast} from './cast.js';
+import {bindPersonality} from './personality.js';
 import {snapshotFor,visibleState} from './scene-data.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
@@ -108,6 +110,10 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     const matches = node('small',null,'lr-help'); matches.setAttribute('role','status');
     filter.addEventListener('input',filterRows);
     top.append(back,summary,home.querySelector('.lr-edit-stats'),reload); home.append(top,feedback,grid,filter,matches,detail);
+    const personality=node('section');
+    personality.id='lr-personality';personality.hidden=true;
+    personality.setAttribute('aria-label','人物性格');home.append(personality);
+    const renderPersonality=bindPersonality(root,getContext);
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
     let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0;
     function filterRows() {
@@ -130,7 +136,8 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         active = id; filter.value=''; render();
         if (active) back.focus();
     }
-    for (const [id,title,icon] of pages) {
+    const apps=[...pages];apps.splice(1,0,['personality','人物性格','masks-theater']);
+    for (const [id,title,icon] of apps) {
         const button = control('',()=>choose(id));
         button.dataset.app = id;
         const mark = node('i',null,'fa-solid fa-'+icon); mark.setAttribute('aria-hidden','true');
@@ -138,7 +145,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         const symbol = getComputedStyle(mark,'::before').content;
         if (!symbol || symbol==='none' || symbol==='normal') {
             const glyphs={profile:'🪪',skills:'⚡',gear:'🛡',storage:'📦',vehicle:'🚙',party:'👥',intel:'⚑',base:'🌱',world:'◷'};
-            mark.className='lr-glyph'; mark.textContent=glyphs[id];
+            mark.className='lr-glyph'; mark.textContent=id==='personality'?'🎭':glyphs[id];
         }
     }
     function render() {
@@ -147,10 +154,13 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         feedback.textContent=profile?.reconcile && profile.rpgMode==='plus'?
             '已重读当前分支。'+(unmatched?'有 '+unmatched+' 条结算与当前正文或分支不符，已跳过。':'')+'下次新判定将核对近期剧情，补记缺项。':'';
         feedback.hidden=!feedback.textContent;
-        if(active && !selected.includes(active)){active=null;filter.value='';}
-        for(const button of grid.children)button.hidden=!selected.includes(button.dataset.app);
+        const enabled=id=>id==='personality'||selected.includes(id);
+        if(active && !enabled(active)){active=null;filter.value='';}
+        for(const button of grid.children)button.hidden=!enabled(button.dataset.app);
         grid.hidden = !!active; detail.hidden = back.hidden = !active;
-        filter.hidden = !active;
+        personality.hidden=active!=='personality';
+        if(!personality.hidden){detail.hidden=true;renderPersonality();}
+        filter.hidden = !active || !personality.hidden;
         matches.hidden = true;
         const meters = nativeMeters(snapshot,selected);
         const visibleCount=[...tables.keys()].filter(id=>selected.includes(sheetPage(id))).length;
@@ -162,7 +172,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if (selected.includes('world') && !pending && weather) summary.textContent += ' · ' + weather;
         reload.disabled = !key || pending;
         detail.replaceChildren();
-        if (!active) return;
+        if (!active || !personality.hidden) return;
         const heading = node('h3',pages.find(([id])=>id===active)[1]); detail.append(heading);
         if (active === 'profile' && snapshot) {
             const ctx = snapshot;
@@ -231,6 +241,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         try {
             const result = await currentTables(ctx,selected);
             if (serial !== revision || getKey()!==key) return;
+            if(result.cast)rememberCast(ctx,result.cast);
             tables = result.tables; partial = result.partial;
         } catch { if (serial === revision) partial = true; }
         finally { if (serial === revision) { pending = false; render(); } }

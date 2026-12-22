@@ -225,7 +225,7 @@ export function confirmVerdict(turn,record,local=false) {
 
 export function readRecord(text, token) {
     if (typeof text !== 'string' || !token) return null;
-    const match = [...text.matchAll(/<!--\s*LR-([\w-]+)(?=\s)/g)].find(m=>m[1]===token);
+    const match = [...text.matchAll(/<!--\s*LR(?:-([\w-]+)|([a-f0-9]{16}))(?=\s)/g)].find(m=>(m[1]??m[2])===token);
     if (!match) return null;
     const start=match.index,marker=match[0];
     const end = text.indexOf('-->', start + marker.length);
@@ -266,7 +266,7 @@ function replyReceipt(body, reasoning) {
 
 export function inspectReply(turn, message, item, type) {
     if (!(item?.body ?? message.mes)?.trim()) return {verdict:null,problem:'回复没有正文，本楼未锁定。',notes:[]};
-    if (/<!--\s*LR-/.test(item?.body)) return {verdict:null,notes:[],problem:'本次回复含多条裁定记录，本楼未锁定。'};
+    if (/<!--\s*LR(?:-|[a-f0-9]{16})/.test(item?.body)) return {verdict:null,notes:[],problem:'本次回复含多条裁定记录，本楼未锁定。'};
     const primary = item && inspectVerdict(turn,item.record,false,true);
     const marker = '<!--LR-' + turn.token;
     if (!item && message.mes.includes(marker)) return {verdict:null,problem:'本楼隐藏记录的分隔或结束标记不完整。',notes:[]};

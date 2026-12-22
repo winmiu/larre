@@ -1,4 +1,4 @@
-import {bindPersonality} from './personality.js';
+import {recoverable,recoverFloor} from './recover.js';
 import {visibleState} from './scene-data.js';
 import {bindHouseRules} from './rule-manager.js';
 import { RULES } from './rpg-rules.js';
@@ -143,11 +143,26 @@ export function setupCampaignPanel(root, handlers) {
     const rules = root.querySelector('#lr-rules');
     const outcomes = root.querySelector('#lr-outcomes');
     const last = root.querySelector('#lr-last');
+    const recover=root.querySelector('#lr-recover'),status=root.querySelector('#lr-recover-status');
+    recover.addEventListener('click',async()=>{
+        if(busy() || recover.disabled)return;
+        const context=ctx(),reply=context.chat.at(-1);
+        recover.disabled=true;
+        try{
+            if(!context.saveChat)throw Error('酒馆未提供保存接口，未补记。');
+            recoverFloor(context,turn(),profile());
+            render();
+            context.updateMessageBlock?.(context.chat.length-1,reply);
+            try{await context.saveChat();}
+            catch{throw Error('已在页面补记，但酒馆保存失败，请检查连接。');}
+            if(ctx().chat.at(-1)===reply)status.textContent='已按原记录补记，未重掷。';
+        }catch(e){if(ctx().chat.at(-1)===reply)status.textContent=e instanceof SyntaxError?'原记录 JSON 不完整，未补记。':e.message;}
+        finally{recover.disabled=false;}
+    });
     const sheet = root.querySelector('#lr-sheet');
     const elapsed = root.querySelector('#lr-elapsed');
     const dice = root.querySelector('#lr-dice-summary'), diceTypes=root.querySelector('#lr-dice-types');
-    const renderPersonality=bindPersonality(root,ctx);
-    bindTabs(root, ()=>{showLog();renderPersonality();});
+    bindTabs(root,showLog);
     const options=root.querySelector('#lr-page-options');
     for(const [id,title] of pages){
         const label=document.createElement('label'), input=document.createElement('input');
@@ -184,10 +199,11 @@ export function setupCampaignPanel(root, handlers) {
         save();
         changed();
     });
-    return function render() {
+    function render() {
         const p = profile();
         const selected=selectedPages(p), locked=busy();
-        renderPersonality();
+        root.querySelector('#lr-recover').hidden=true;
+        root.querySelector('#lr-recover-status').textContent='';
         renderDossier(p,locked);
         renderStats(p,locked);
         renderHouseRules(p,locked);
@@ -239,8 +255,9 @@ export function setupCampaignPanel(root, handlers) {
         const campaign = floor?.campaign;
         const player = context.chat[playerIndex(context)];
         if(report?.reason) {
+            recover.hidden=locked || !recoverable(context,floor,p);
             outcomes.replaceChildren(...(report.rolls??[]).map(rollCard));
-            last.textContent='本楼未记账 · '+report.reason+'。用骰情况见「骰子统计」。';
+            last.textContent=recover.hidden?'本楼未记账 · '+report.reason+'。用骰情况见「骰子统计」。':'本楼未记账 · 找到与本楼匹配的隐藏记录，可以按原记录补记。';
             return;
         }
         if (!campaign || !report || !scope.matches(campaign) || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {
@@ -256,4 +273,5 @@ export function setupCampaignPanel(root, handlers) {
         last.textContent = !checks.length || skipped.length || campaign.changes.length || campaign.notes.length
             ? describeTurn({ ...campaign, rolls:skipped }) : '';
     };
+    return render;
 }

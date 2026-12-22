@@ -1,3 +1,4 @@
+import {castFor,isScenario} from './cast.js';
 import {cardMeters,mainName,named} from './scene-data.js';
 
 function clean(value){
@@ -25,7 +26,7 @@ function selected(msg){
 // Store only the actor, the local cue, and changed traits on the selected reply.
 // Older chats have no cue history. Never infer it from generated prose.
 export function personalityRecord(ctx,facts,hint){
-    const who=hint.who || mainName(ctx);
+    const who=hint.who || (isScenario(mainName(ctx))?'':mainName(ctx));
     if(!who || typeof who!=='string')return null;
     const row={who:who.slice(0,80),cue:hint.hint||'',reason:hint.who?'':hint.reason};
     const traits=traitsFor(ctx,facts,who);
@@ -49,12 +50,18 @@ export function personalityList(ctx){
         if(!people.has(who))people.set(who,{who,rows:[],...traitsFor(ctx,facts,who)});
         return people.get(who);
     }
-    if(main)get(main);
+    const scenario=isScenario(main);
+    if(main && !scenario)get(main);
+    const recent=(ctx.chat??[]).slice(-24).filter(m=>!m.is_system).map(m=>m.mes??'').join('\n');
+    for(const [who,entry] of castFor(ctx)){
+        if(named(who) && (who===main || facts.actors.get(who)?.present===true ||
+            [who,...entry.aliases].some(name=>recent.includes(name))))get(who).book=entry.traits;
+    }
     for(const [who,a] of facts.actors)if(a.present===true && named(who) && clean(a.traits))get(who);
     for(const [i,msg] of (ctx.chat??[]).entries()){
         if(!msg || msg.is_user || msg.is_system)continue;
         const record=selected(msg);
-        if(!record)continue;
+        if(!record || (scenario && record.who===main))continue;
         const person=get(record.who);
         if(record.traits)person.saved=record.traits;
         person.rows.push({...record,floor:i+1});
@@ -78,7 +85,7 @@ export function bindPersonality(root,context){
     function draw(){
         body.replaceChildren();
         const person=people.find(p=>p.who===select.value);
-        if(!person){body.append(el('p','当前聊天还没有可显示的人物。','lr-help'));count.textContent='';return;}
+        if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
         const {original,current,rows,saved}=person;
         const latest=rows.at(-1);
         count.textContent=rows.length+' 楼记录';
@@ -87,8 +94,9 @@ export function bindPersonality(root,context){
             card.append(el('strong',title),el('div',value));body.append(card);
         }
         if(original)block('原卡性格',original);
+        if(person.book && person.book!==original)block('世界书性格',person.book);
         if(current && current!==original)block('MVU 性格',current);
-        if(!original && !current)block(saved?'上次记录的性格':'性格资料',
+        if(!original && !current && !person.book)block(saved?'上次记录的性格':'性格资料',
             saved?.current || saved?.original || '未读取到明确的性格字段。');
         if(!latest){body.append(el('p','从下一次启用 larre 生成回复时开始记录。','lr-help'));return;}
         const label=r=>r.cue || (r.reason?'沿用原设 · '+r.reason:'沿用原设');

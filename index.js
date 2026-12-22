@@ -426,8 +426,9 @@ function receiveInline(ctx, msg, id, pending) {
         if (display) msg.extra.display_text = display.body;
     }
     try {
-        if (!item || !msg.mes.trim()) throw Error('缺少完整的正文或本楼结算记录');
-        if (/<!--\s*LR-/.test(msg.mes)) throw Error('本次回复含多条结算记录');
+        if (!item) throw Error(/<!--\s*LR/.test(msg.mes)?'结算标记格式不完整或楼层编号不符':'正文缺少本楼结算标记');
+        if (!msg.mes.trim()) throw Error('结算记录存在，但正文为空');
+        if (/<!--\s*LR(?:-|[a-f0-9]{16})/.test(msg.mes)) throw Error('本次回复含多条结算记录');
         const record = readPlan(item.record,inline.scope,inline.proposal);
         if (inline.enrollment) {
             const profile = profileFor(initSettings(),pending.key);
@@ -1026,7 +1027,6 @@ function buildUI() {
         <div class="lr-content">
           <div class="lr-tabs" role="tablist" aria-label="本局面板">
             <button type="button" role="tab" id="lr-tab-home" aria-selected="true" aria-controls="lr-home">本局主页</button>
-            <button type="button" role="tab" id="lr-tab-personality" aria-selected="false" aria-controls="lr-personality" tabindex="-1">人物性格</button>
             <button type="button" role="tab" id="lr-tab-turn" aria-selected="false" aria-controls="lr-turn" tabindex="-1">本楼结算</button>
             <button type="button" role="tab" id="lr-tab-dice" aria-selected="false" aria-controls="lr-dice" tabindex="-1">骰子统计</button>
             <button type="button" role="tab" id="lr-tab-ledger" aria-selected="false" aria-controls="lr-ledger" tabindex="-1">本局账本</button>
@@ -1041,9 +1041,10 @@ function buildUI() {
               <button type="button" id="lr-dossier-start" class="lr-btn">随下一楼建档</button>
             </details>
           </section>
-          <section class="lr-view" id="lr-personality" role="tabpanel" aria-labelledby="lr-tab-personality" tabindex="0" hidden></section>
           <section class="lr-view" id="lr-turn" role="tabpanel" aria-labelledby="lr-tab-turn" tabindex="0" hidden>
             <div id="lr-outcomes"></div><div id="lr-last"></div>
+            <button type="button" class="lr-btn" id="lr-recover" hidden>按原记录补记本楼</button>
+            <small id="lr-recover-status" role="status"></small>
           </section>
           <section class="lr-view" id="lr-dice" role="tabpanel" aria-labelledby="lr-tab-dice" tabindex="0" hidden>
             <div id="lr-dice-summary"></div>

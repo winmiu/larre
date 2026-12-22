@@ -1,3 +1,4 @@
+import {castFor,isScenario} from './cast.js';
 import {mainName,named} from './scene-data.js';
 
 // No state mutation, extra model calls or new response format. The saved
@@ -21,9 +22,15 @@ export function expression(ctx,turn,facts,index){
     if(index<0 || !turn?.token)return skip('无玩家输入');
     const text=String(ctx.chat[index]?.mes??'').trim();
     if(!direct.test(text) || indirect.test(text) || mechanics.test(text) || text.length>1200)return skip('非明确对话');
-    const main=mainName(ctx);
+    const main=isScenario(mainName(ctx))?'':mainName(ctx);
     const candidates=[];
+    const book=castFor(ctx);
+    for(const [who,a] of book){
+        if(who===main || !named(who) || facts.actors.get(who)?.present===false)continue;
+        if(addressed(text,[who,...a.aliases]))candidates.push({who,eligible:true});
+    }
     for(const [who,a] of facts.actors){
+        if(candidates.some(c=>c.who===who))continue;
         if(!named(who) || who===main || a.present!==true || !addressed(text,[who,...a.aliases]))continue;
         let hits=0,turns=0;
         for(let i=index;i>=0 && turns<20;i--){
@@ -51,7 +58,7 @@ export function expression(ctx,turn,facts,index){
     const slot=parseInt(seed.slice(0,8),16)%options.length;
     if(!options[slot])return skip('沿用原卡表达');
     const card=ctx.characters?.[ctx.characterId];
-    const traits=who===main?String(card?.data?.personality??card?.personality??''):'';
+    const traits=(who===main?String(card?.data?.personality??card?.personality??''):'') || book.get(who)?.traits || '';
     // Only restrict the choice when explicit card traits warrant it.
     let hint=/寡言|沉默|惜字如金/.test(traits) && slot===0?options[1]:options[slot];
     if(/深情|专一|前任|爱我|喜欢我|承诺|唯一|其他女人|其他男人/.test(text))
