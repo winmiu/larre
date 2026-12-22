@@ -13,7 +13,9 @@ export function collectCast(entries,out=new Map()){
             return /^[\p{L}][\p{L}\p{M}\d·' -]{0,22}$/u.test(s) && !/^(未知|不详|无|姓名|佚名|匿名|unknown)$/i.test(s)?s:'';
         };
         const name=valid(names[0])||valid(alias);
-        const traits=values('主要性格|核心性格|核心特质|性格核心')[0]||values('性格|性格特点|性情|个性|personality')[0];
+        let traits=values('主要性格|核心性格|核心特质|性格核心')[0]||values('性格|性格特点|性情|个性|personality')[0];
+        const rate=values('主要性格表现概率|主要性格概率|性格表现概率|性格阈值|性格触发概率')[0]?.normalize('NFKC').match(/^(\d{1,3})\s*%?$/);
+        if(rate && +rate[1]<=100 && traits)traits='性格阈值'+rate[1]+'%｜'+traits;
         if(!name || !traits || /[<>{}]/.test(traits))continue;
         out.set(name,{traits:traits.slice(0,480),aliases:[valid(alias)].filter(a=>a && a!==name)});
     }

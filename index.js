@@ -2,7 +2,7 @@ import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
-import {floorExpression} from './expression.js';
+import {floorExpression,settleTrait} from './expression.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
@@ -469,6 +469,8 @@ function receiveVerdict(id, type) {
     if (!msg || msg.is_user || msg.is_system || Number(id) !== ctx.chat.length - 1) return;
     const {owner} = currentFloor(ctx, initSettings(), pending.key);
     if (owner[FLOOR_FIELD] !== pending.turn) return;
+    const foreignRecord = /<!--LR-[a-f0-9]{16}\s/.test(msg.mes) && !msg.mes.includes('<!--LR-'+pending.turn.token) && !readRecord(msg.mes,pending.turn.token);
+    if (!foreignRecord && settleTrait(msg,pending)) ctx.updateMessageBlock?.(id,msg);
     if (pending.inline) { receiveInline(ctx,msg,id,pending); return; }
     clearInjection();
     if (pending.campaign) {

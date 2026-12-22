@@ -8,25 +8,30 @@ export function setRate(ctx,who,name,value){
     ctx.saveMetadataDebounced?.();
     return true;
 }
-// Keep narrative conditions together. Only a whole-field percentage is a default.
+// A conditional or multi-trait percentage belongs to its context, not the whole actor.
 export function traitRates(ctx,who,person){
-    const raw=[person.current,person.book,person.original].find(v=>typeof v==='string' && v.trim());
+    const raw=[person.book,person.current,person.original].find(v=>typeof v==='string' && v.trim());
     if(!raw)return [];
     const name='主要性格',text=raw.trim();
-    const match=!/[、，,；;。\n]/.test(text) && text.match(/(?:^(\d{1,3})\s*[%％]|(\d{1,3})\s*[%％][）)]?$)/);
-    const written=match?Number(match[1]??match[2]):NaN;
+    const normalized=text.normalize('NFKC').replace(/[。.]$/,'').trim();
+    const simple=!/[、,;。\n]|如果|只有|除非|当.+时|有时|遇到|面对|对.+时/.test(normalized) && normalized.split('%').length===2;
+    const match=simple && normalized.match(/^(?:([0-9]{1,3})\s*%.*|[^\d%]*?([0-9]{1,3})\s*%\)?)$/);
+    const explicit=normalized.match(/^性格阈值(\d{1,3})%[|｜]/);
+    const written=explicit?Number(explicit[1]):match?Number(match[1]??match[2]):NaN;
     const custom=ctx.chatMetadata?.larreTraitRates?.[rateKey(who,name)];
     const edited=Number.isInteger(custom)&&custom>=0&&custom<=100;
-    const rate=edited?custom:written<=100?written:70;
-    return [{name,rate,source:edited?'本局':written<=100?'原设':'默认',text}];
+    const rate=edited?custom:written<=100?written:null;
+    return [{name,rate,source:edited?'手动':written<=100?(raw===person.book?'世界书':'原设'):'随剧情',text}];
 }
 export function checkTrait(ctx,who,person,token){
     if(!/^[a-f0-9]{16}$/i.test(token))return null;
     const row=traitRates(ctx,who,person)[0];
     if(!row)return null;
     const roll=1+parseInt(token.slice(-8),16)%100;
-    return {who,name:row.name,rate:row.rate,roll,hit:roll<=row.rate};
+    return {who,name:row.name,rate:row.rate,roll,source:row.source,hit:row.rate===null?null:roll<=row.rate};
 }
 export function checkText(c){
-    return c.name+' · d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'% · '+(c.hit?'命中':'未命中');
+    if(c.skip)return '当前场景无需性格判定';
+    if(c.rate===null)return 'd100='+c.roll+' · '+(c.missing?'未收到有效阈值，无法核对':'等待正文判定阈值');
+    return (c.source?c.source+' · ':'')+c.name+' · d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'% · '+(c.hit?'命中':'未命中');
 }

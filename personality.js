@@ -103,10 +103,10 @@ export function bindPersonality(root,context){
         const ctx=context(),rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','性格表现概率'),el('small','每人一个概率。命中后，仅在合适的情境中突出原设。'));
+            box.append(el('strong','性格表现概率'),el('small','优先读世界书。未写明统一概率时，结合原设和本楼情境判定。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
-                input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.value=rule.rate;
+                input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';
                 input.setAttribute('aria-label',rule.name+'表现概率');input.disabled=!ctx.chatMetadata;
                 input.addEventListener('change',()=>{
                     if(context().chatMetadata!==ctx.chatMetadata)return;
@@ -117,7 +117,7 @@ export function bindPersonality(root,context){
                 });
                 line.append(el('span',rule.name),source,input,el('span','%'));box.append(line);
             }
-            box.append(el('small','本局生效，清空恢复。改动从新楼或手动重掷开始。'));
+            box.append(el('small','手填覆盖本局，清空恢复自动。改动从新楼或手动重掷开始。'));
             body.append(box);
         }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
         if(!latest){body.append(el('p','暂无记录，遇到相关场景时自动检定。','lr-help'));return;}

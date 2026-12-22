@@ -1,5 +1,5 @@
 import {versionPicker} from './version-switch.js';
-export const installed = {version:'0.4.4', notes:'修bug'};
+export const installed = {version:'0.4.5', notes:'修bug'};
 const history=[installed];
 const project='https://github.com/winmiu/larre';
 const manifest='https://raw.githubusercontent.com/winmiu/larre/main/manifest.json';

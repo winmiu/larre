@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cardMeters,snapshotFor,visibleState} from '../scene-data.js';
 import {traitRates,setRate} from '../trait-check.js';
-import {expression,floorExpression} from '../expression.js';
+import {expression,floorExpression,settleTrait} from '../expression.js';
 import {personalityList,personalityRecord} from '../personality.js';
 import {nativeMeters} from '../rpg-sheets.js';
 import {prepareInline,settleInline} from '../rpg-host.js';
@@ -72,11 +72,11 @@ test('local variation keeps the same roll and skips incidental or absent people'
     const cue=expression(ctx,turn,facts,0);
     assert.match(cue.line,/裴照.*寡言/);
     assert.deepEqual(cue,expression(ctx,turn,facts,0));
-    assert.ok(cue.line.length<110);
+    assert.ok(cue.line.length<190);
     ctx.chat[0].mes='我问裴照，你喜欢我吗？';
     ctx.characters[0].data.personality='多情';
     assert.match(expression(ctx,turn,facts,0).line,/多情/);
-    assert.equal(expression(ctx,{token:'0000000000000046'},facts,0).check.hit,false);
+    assert.equal(expression(ctx,{token:'0000000000000046'},facts,0).check.hit,null);
     for(const mes of ['我问店小二，酒多少钱？','我想起裴照，问他过得好吗？','我对裴照出招，你怕吗？','我吃饭。']){
         ctx.chat[0].mes=mes;assert.equal(expression(ctx,turn,facts,0).line,'');
     }
@@ -120,7 +120,7 @@ test('worldbook traits use d100 boundaries, chat overrides and floor locks',()=>
     const ctx=context('我向R老板求饶。');
     ctx.chatMetadata={};
     ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[
-        {content:'姓名：R老板\n性格：伪善、极度控制欲、施虐狂'}
+        {content:'姓名：R老板\n性格：伪善、极度控制欲、施虐狂\n性格阈值：70%'}
     ]}}};
     const facts=cardMeters(ctx,0),t={...turn,token:'0000000000000045'};
     const rates=()=>traitRates(ctx,'R老板',personalityList(ctx)[0]);
@@ -158,8 +158,29 @@ test('freeform primary personality remains intact and ignores legacy classes',()
     ctx.characters[0].data.description='主要性格：'+phrase;
     ctx.chatMetadata={larreTraitRates:{'["裴照","寡言"]':0}};
     const hint=expression(ctx,turn,cardMeters(ctx,0),0);
-    assert.ok(hint.line.includes(phrase));assert.equal(hint.check.rate,70);
+    assert.ok(hint.line.includes(phrase));assert.equal(hint.check.rate,null);
     ctx.chatMetadata.variables={stat_data:{角色:{裴照:{主要性格:'逢雨才肯赴约'}}}};
     assert.match(expression(ctx,turn,cardMeters(ctx,0),0).line,/逢雨才肯赴约/);
     assert.equal(traitRates(ctx,'裴照',personalityList(ctx)[0]).length,1);
+});
+test('adaptive receipts preserve accounting, no universal threshold or invented outcome',()=>{
+    const ctx=context(),facts=cardMeters(ctx,0);
+    for(const [value,hit] of [['10',true],['9',false],['X',null],['123',null],['',null]]){
+        const t=structuredClone(turn),h=floorExpression(ctx,t,facts,0);
+        assert.equal(h.check.rate,null);
+        const row=personalityRecord(ctx,facts,h);
+        const stamp='<!--LR-'+t.token+' test -->';
+        const mes='正文'+(value?'<!--LP-'+t.token+' '+value+' -->':'')+stamp;
+        const msg={mes,swipes:[mes],extra:{display_text:mes}};
+        settleTrait(msg,{turn:t,personality:row,log(){}});
+        assert.equal(row.check.hit,hit);
+        assert.equal(msg.mes,'正文'+stamp);assert.equal(msg.swipes[0],msg.mes);
+        assert.equal(readRecord(msg.mes,t.token).record,'test');
+        if(value==='X')assert.equal(row.check.skip,true);
+        else if(hit===null)assert.equal(row.check.missing,true);
+        else assert.equal(expression(ctx,t,facts,0).check.rate,+value);
+    }
+    for(const [book,rate] of [['慢热',null],['寡言35％',35],['寡言85%',85],['寡言0%',0],['寡言100%',100],['寡言80%、偶尔健谈20%',null],['如果生气则沉默90%',null]]){
+        assert.equal(traitRates(ctx,'裴照',{book,current:'克制'})[0].rate,rate);
+    }
 });
