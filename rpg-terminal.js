@@ -1,4 +1,5 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
+import {snapshotFor,visibleState} from './scene-data.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
 import { clockLabel } from './story-clock.js';
@@ -155,7 +156,9 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         const visibleCount=[...tables.keys()].filter(id=>selected.includes(sheetPage(id))).length;
         summary.textContent = !selected.length ? '可在下方「本局栏目」勾选要显示和生成的资料。' : pending ? '正在读取本卡资料…' : (!key ? '尚未打开聊天' :
             (visibleCount ? '已读取 '+visibleCount+' 张卡内表' : '本局资料') + (partial ? ' · 部分世界书未能读取' : ''));
-        const weather = records.find(e=>e.field==='天气')?.value ?? meters.get('world_status')?.find(row=>row[1]==='天气')?.[2];
+        const source=snapshotFor(snapshot);
+        if(key && source.data && !pending)summary.textContent+=' · MVU '+source.source;
+        const weather = meters.get('world_status')?.find(row=>row[1]==='天气')?.[2] ?? records.find(e=>e.field==='天气')?.value;
         if (selected.includes('world') && !pending && weather) summary.textContent += ' · ' + weather;
         reload.disabled = !key || pending;
         detail.replaceChildren();
@@ -222,7 +225,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         const serial = ++revision;
         if (nextKey !== key) { active = null; filter.value=''; records = []; tables = new Map(); }
         key = nextKey; snapshot = key ? ctx : null; partial = false; pending = Boolean(key);
-        if(force && key)records=Object.values(characterState(ctx,getProfile?.()).entries).filter(isCurrent);
+        if(force && key)records=Object.values(visibleState(ctx,characterState(ctx,getProfile?.())).entries).filter(isCurrent);
         render();
         if (!key) return;
         try {
@@ -236,7 +239,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
         const ctx = getContext();
         snapshot=key?ctx:null;
-        const current=key && ctx?.chat ? state ?? characterState(ctx,getProfile?.()):null;
+        const current=key && ctx?.chat ? state ?? visibleState(ctx,characterState(ctx,getProfile?.())):null;
         unmatched=current?.unmatched??0;
         const clock=root.closest('#lr-settings-dialog')?.querySelector('#lr-clock');
         if(clock)clock.title=clock.lastElementChild.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);

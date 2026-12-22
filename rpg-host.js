@@ -1,3 +1,4 @@
+import {cardMeters,visibleState} from './scene-data.js';
 import {campaignInstructions, diceNeeded, readPlan, sceneHints, resolveNames} from './rpg-input.js';
 import {campaignScope} from './rpg-scope.js';
 import {floorDice} from './scene-check.js';
@@ -56,29 +57,10 @@ export async function sceneFacts(ctx,type,maxContext,log){
  const fields=Object.entries(f).filter(([k,v])=>v&&['persona','description','personality','scenario'].includes(k)).map(([k,v])=>k+' '+clip(v,k==='description'?440:260));
  return {fields:fields.join('\n'),lore,recent,...cardMeters(ctx,index)};
 }
-function cardMeters(ctx,index){
- const owned=new Set(),visibleMeters=new Map();
- // Only numerical public game meters are eligible; free-text thoughts stay in the card.
- function discover(v,depth=0,path=[]){if(!v||typeof v!=='object'||depth>4)return;for(const [k,child] of Object.entries(v).slice(0,150)){
-  owned.add(k);
-  if(Number.isFinite(child) && /^(好感度|恨意值|声望|体能|耐久|压力|卫生)$/.test(k))visibleMeters.set([...path,k].join('/'),child);
-  else discover(child,depth+1,[...path,k]);
- }}
- const vars=ctx.chat.slice(0,index<0?ctx.chat.length:index+1).slice(-12);
- for(const m of vars){const v=m.variables?.[m.swipe_id??0]??m.variables;discover(v?.stat_data??m.extra?.stat_data);}
- discover(ctx.chatMetadata?.variables?.stat_data);
- if([...owned].some(k=>/好感度|恨意值/.test(k)))owned.add('关系');
- // Public meters are read-only. Their names cannot reserve an entire category
- // for unrelated characters or suppress local inventory changes.
- const local=new Set(['档案','伤势','流血','疼痛','状态','物品','仓储','关系','信任','同伴','承诺','人情']);
- return {owned:[...owned].slice(0,250),protectedFields:[...owned].filter(k=>!local.has(k)).slice(0,250),
-    meters:Object.fromEntries([...visibleMeters].slice(0,80))};
-}
-
 function frameFor(ctx,turn,profile) {
     const scope=campaignScope(profile,turn.houseRules), dossier=dossierFor(ctx,profile);
-    const state=scope.state(characterState(ctx,profile,stateBefore(ctx)));
     const index=playerIndex(ctx);
+    const state=scope.state(visibleState(ctx,characterState(ctx,profile,stateBefore(ctx)),index));
     const message=String(ctx.chat[index]?.mes??''), text=stringHash(message);
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
     return {state,scope,text,index,dossier,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints:sceneHints(scope,message)};

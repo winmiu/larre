@@ -1,6 +1,6 @@
 // Only point the host at published snapshots of this extension.
 export const snapshots=Object.freeze({
-    'v0.3.8':'e67ae5688fb69cfecdef37012780ef286dfb9e55',
+    'v0.3.9':'763b8662888135b1388b544fac2d073fdf51742f',
 });
 const project=/^https:\/\/github\.com\/winmiu\/larre(?:\.git)?\/?$/i;
 const matches=(sha,short)=>typeof short==='string' && /^[0-9a-f]{6,40}$/i.test(short) && sha.startsWith(short);

@@ -1,0 +1,80 @@
+// Read only the selected reply. Never union old swipes or deleted properties.
+const tree=v=>v && typeof v==='object' && !Array.isArray(v);
+export function snapshotFor(ctx,end=ctx?.chat?.length??0){
+    for(let i=end-1;i>=0;i--){
+        const m=ctx.chat[i];if(!m || m.is_system)continue;
+        const id=m.swipe_id??0;
+        const vars=Array.isArray(m.variables)?m.variables[id]:m.variables?.[id]??m.variables;
+        const alt=m.swipe_info?.[id]?.extra;
+        const data=vars?.stat_data??alt?.stat_data??(id===0 || !m.swipe_info?m.extra?.stat_data:null);
+        if(tree(data) && Object.keys(data).length)return {data,source:'#'+(i+1),index:i};
+    }
+    const data=ctx?.chatMetadata?.variables?.stat_data;
+    return tree(data)?{data,source:'聊天变量',index:-1}:{data:null,source:'未找到 MVU 快照',index:-1};
+}
+
+const aliases=new Map(Object.entries({好感:'好感度',affection:'好感度',trust:'信任度',疲劳度:'疲劳',受伤:'伤势',inventory:'背包',is_present:'在场'}));
+export const canonical=k=>aliases.get(k)??k;
+const groups=new Set(['人物','人物列表','角色','角色列表','角色状态','人物状态','角色数据','NPC','npc','characters','同伴','主要人物']);
+const playerKeys=new Set(['玩家','主角','user','{{user}}']);
+const collections=new Map(Object.entries({物品:'物品',物品栏:'物品',背包:'物品',仓储:'仓储',伤势:'伤势',伤口:'伤势',状态:'状态',关系:'关系'}));
+const fields=new Set('好感度 信任度 信任 恨意值 声望 体能 耐久 压力 卫生 疲劳 饱食 水分 疼痛 流血'.split(' '));
+const unnamed=/^(?:路人|侍女|侍卫|守卫|店小二|小二|伙计|客人|士兵|老板|掌柜|丫鬟|NPC|村民|男主|女主|旁白|群像)[甲乙丙丁一二三四\d]*$/i;
+export const named=s=>typeof s==='string' && /^[\p{L}][\p{L}\p{M}\d·' -]{0,22}$/u.test(s) && !unnamed.test(s);
+export const mainName=ctx=>ctx.characters?.[ctx.characterId]?.name || ctx.name2 || '';
+export function actorKey(who,field,name){
+    return JSON.stringify([who,field,name]);
+}
+export function cardMeters(ctx,index){
+    const end=index<0?ctx.chat.length:index+1;
+    const snap=snapshotFor(ctx,end),main=mainName(ctx);
+    const text=String(ctx.chat[index]?.mes??'').slice(-1500);
+    const owned=new Set(),protectedFields=new Set(),meters=[],actors=new Map();
+    let left=16000;
+    function visit(v,path=[],who='',present=null){
+        if(!v || typeof v!=='object' || path.length>12 || --left<0)return;
+        const key=path.at(-1);
+        if(groups.has(path.at(-2)) || (path.length===1 && (key===main || fieldsIn(v))) || playerKeys.has(key) || (key && key===ctx.name1)){
+            who=playerKeys.has(key)||key===ctx.name1?'玩家':(v.姓名??v.name??key);
+            if(typeof who!=='string')who='';
+            const presence=v.在场??v.is_present;
+            const flag=Array.isArray(presence)?presence[0]:presence;
+            present=[false,0,'否','离场','不在场','false'].includes(flag)?false:[true,1,'是','在场','true'].includes(flag)?true:null;
+            if(who && who!=='玩家')actors.set(who,{present,aliases:[v.称呼,...(Array.isArray(v.别名)?v.别名:[v.别名])].filter(named).slice(0,5)});
+        }
+        for(const [raw,child] of Object.entries(v)){
+            if(--left<0)break;
+            const k=canonical(raw),value=Array.isArray(child)&&child.length===2&&typeof child[1]==='string'?child[0]:child;
+            const field=collections.get(canonical(key));
+            if(field && !['属性','说明','描述'].includes(k))protectedFields.add(actorKey(who||'玩家',field,k));
+            if(value && typeof value==='object'){visit(value,[...path,raw],who,present);continue;}
+            if(!fields.has(k) || !Number.isFinite(value))continue;
+            owned.add(k);
+            const owner=who||'玩家';
+            if(['好感度','信任度','信任'].includes(k) && who && who!=='玩家'){
+                const f=k==='好感度'?'关系':'信任';
+                owned.add(f);protectedFields.add(actorKey('玩家',f,who));
+            }else protectedFields.add(actorKey(owner,k,k));
+            if(present===false)continue;
+            const rank=owner==='玩家'?5:text.includes(owner)?6:present===true?4:owner===main?3:0;
+            meters.push({path:[...path,k].join('/'),value,rank,owner});
+        }
+    }
+    function fieldsIn(v){return Object.keys(v).some(k=>fields.has(canonical(k)) || k==='在场');}
+    visit(snap.data);
+    const relevant=meters.filter(m=>m.rank || (!main && actors.size<=1)).sort((a,b)=>b.rank-a.rank);
+    const counts=new Map();
+    const keep=relevant.map(m=>{
+        const order=counts.get(m.owner)??0;counts.set(m.owner,order+1);
+        return {...m,order};
+    }).sort((a,b)=>a.order-b.order || b.rank-a.rank);
+    return {owned:[...owned],protectedFields:[...protectedFields],actors,source:snap.source,
+        meters:Object.fromEntries(keep.slice(0,80).map(m=>[m.path,m.value])),limited:left<0};
+}
+export function visibleState(ctx,state,index=-1){
+    const {protectedFields}=cardMeters(ctx,index);
+    if(!protectedFields.length)return state;
+    const keys=new Set(protectedFields);
+    return {...state,entries:Object.fromEntries(Object.entries(state.entries).filter(([,e])=>
+        e.editId || !keys.has(actorKey(e.who===state.player?'玩家':e.who,e.field,e.name))))};
+}

@@ -94,7 +94,9 @@ test('compact effects work on waived floors and local entries stay separate from
     assert.match(prompt,/免检必核对/);
     play({effects:[['物品','苹果','-2'],['关系','小青','-1']]});
     assert.equal(get('关系','小青').value,2);assert.equal(get('同伴','小青').value,'好友');
-    assert.equal(isCurrent(get('物品','苹果')),false);
+    assert.equal(get('物品','苹果'),undefined,'原卡已有的库存不能在本地重复入账');
+    play({effects:[['物品','梨',2]]});play({effects:[['物品','梨','-2']]});
+    assert.equal(isCurrent(get('物品','梨')),false);
     assert.equal(nativeMeters(ctx).get('inventory')[0][2],8);
     assert.equal(nativeMeters(ctx).get('survival')[0][2],'轻伤');
 });

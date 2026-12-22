@@ -1,9 +1,9 @@
 {
   "name": "larre-sillytavern",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs"
+    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs tests/scene.test.mjs"
   }
 }

@@ -88,7 +88,13 @@ function poolHint(turn,kind,inline) {
 function stateHints(scope,state,facts,hints) {
     const rank=e=>Number(['伤势','流血','疼痛','状态'].includes(e.field))*12+Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
         Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
-    const entries=Object.values(state.entries).filter(e=>!isStat(e) && isCurrent(e)).sort((a,b)=>rank(b)-rank(a));
+    const entries=Object.values(state.entries).filter(e=>{
+        if(isStat(e) || !isCurrent(e))return false;
+        const who=e.who===state.player?'玩家':e.who;
+        if(!e.editId && facts.protectedFields?.includes(JSON.stringify([who,e.field,e.name])))return false;
+        const actor=facts.actors?.get(who);
+        return !actor || actor.present===true || (actor.present!==false && hints.text.includes(who));
+    }).sort((a,b)=>rank(b)-rank(a));
     const rows=[];
     let size=0;
     for(const e of entries) {

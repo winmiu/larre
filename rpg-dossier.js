@@ -1,3 +1,4 @@
+import {snapshotFor} from './scene-data.js';
 import {gameNumber} from './dice-report.js';
 
 export const dossierKey = 'larrePlayerDossier';
@@ -41,14 +42,9 @@ export function knownScores(ctx, player, state) {
             }
         }
     }
-    read(ctx.chatMetadata?.variables?.stat_data);
-    const lastPlayer = ctx.chat.findLastIndex(m=>m?.is_user);
-    const end = lastPlayer < 0 ? ctx.chat.length : lastPlayer+1;
-    for (const msg of ctx.chat.slice(0,end).slice(-12)) {
-        const index = msg.swipe_id ?? 0;
-        const vars = msg.variables?.[index] ?? msg.variables;
-        read(vars?.stat_data ?? msg.swipe_info?.[index]?.extra?.stat_data ?? msg.extra?.stat_data);
-    }
+    const lastPlayer=ctx.chat.findLastIndex(m=>m?.is_user);
+    const {data}=snapshotFor(ctx,lastPlayer<0?ctx.chat.length:lastPlayer+1);
+    read(data);read(data?.角色);read(data?.人物);
     for (const row of Object.values(state.entries)) {
         if (playerName(row.who,player) === player && row.field === '属性' && attributes.includes(row.name)) native[row.name] = row.value;
     }

@@ -1,6 +1,8 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
+import {expression} from './expression.js';
+import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
 import { budgetSlot, placeInChat, placeInText, presentIn, presetSlot, requestTag } from './delivery.js';
@@ -644,7 +646,12 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                 updateRerollButton();
             }
         }
-        const prompt = inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
+        const index=playerIndex(ctx);
+        const facts=cardMeters(ctx,index);
+        const hint=expression(ctx,turn,facts,index);
+        log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'表达 · '+hint.reason);
+        const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
+        const prompt=hint.line?'【表达参考】'+hint.line+'\n'+basePrompt:basePrompt;
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
@@ -1257,9 +1264,30 @@ export function onActivate() {
     }
     if (types.GENERATE_AFTER_DATA) ctx.eventSource.on(types.GENERATE_AFTER_DATA, afterData);
     if (types.CHAT_COMPLETION_SETTINGS_READY) ctx.eventSource.on(types.CHAT_COMPLETION_SETTINGS_READY, checkOutgoing);
+    let syncId=0;
+    function syncAfterWrite(){
+        const ctx=context(),last=ctx?.chat?.at(-1),key=chatKey(),serial=++syncId;
+        if(!key || !last || !isEnabledHere() || !root?.querySelector('.lr-shell')?.open)return;
+        const swipe=last.swipe_id;
+        let previous=snapshotFor(ctx);
+        const signature=source=>{try{return JSON.stringify(source.data);}catch{return source.data;}};
+        let fingerprint=signature(previous);
+        for(const ms of [250,1200,4000,12000])setTimeout(()=>{
+            if(serial!==syncId || !extensionActive || chatKey()!==key || !root?.querySelector('.lr-shell')?.open)return;
+            const live=context();
+            if(live?.chat?.at(-1)!==last || last.swipe_id!==swipe)return;
+            const next=snapshotFor(live),hash=signature(next);
+            if(hash===fingerprint && previous.index===next.index)return;
+            previous=next;fingerprint=hash;
+            renderCampaign?.();
+        },ms);
+    }
+    for(const event of new Set(['mag_variable_update_ended','mag_before_message_update'])){
+        ctx.eventSource.on(event,()=>{if(extensionActive && root?.querySelector('.lr-shell')?.open){renderCampaign?.();syncAfterWrite();}});
+    }
     if (types.MESSAGE_RECEIVED) ctx.eventSource.on(types.MESSAGE_RECEIVED, (id,type)=>{
         receiveVerdict(id,type);
-        if (extensionActive && !['quiet','impersonate'].includes(type)) terminal?.invalidate();
+        if (extensionActive && !['quiet','impersonate'].includes(type)){terminal?.invalidate();syncAfterWrite();}
     });
     if (types.WORLDINFO_UPDATED) ctx.eventSource.on(types.WORLDINFO_UPDATED,()=>{
         if (extensionActive) terminal?.invalidate();

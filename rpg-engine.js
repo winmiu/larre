@@ -114,7 +114,8 @@ export function settle(plan, {state,flags,scope,readOnly=[],limit=10,random=Math
   return next;
  }
  const readonly=(f,n,who)=>!before(who,f,n)?.editId && !(f==='技能经验' && before(who,'技能',n)?.editId) &&
-  (readOnly.includes(f)||(!['物品','仓储','伤势','流血','疼痛','状态','关系','信任','同伴','档案'].includes(f)&&readOnly.includes(n)));
+  (readOnly.includes(JSON.stringify([!who || who===state.player?'玩家':who,f,n])) ||
+   readOnly.includes(f)||(!['物品','仓储','伤势','流血','疼痛','状态','关系','信任','同伴','档案'].includes(f)&&readOnly.includes(n)));
  const awards=new Map();
  function earn(who,field,name) {
   if(!fields.has(field) || readonly(field,name,who))return;

@@ -6,7 +6,7 @@ import {snapshots,switchVersion} from '../version-switch.js';
 
 test('switch only confirmed, pinned larre branches and verify the checkout',async()=>{
     assert.equal(Object.keys(snapshots).length,1);
-    const target='v0.3.8',sha=snapshots[target];
+    const target='v0.3.9',sha=snapshots[target];
     let switched=false,approved=false,active=false,remote='https://github.com/winmiu/larre.git',pin=sha,result=sha;
     const options={folder:'larre',busy:()=>active,ctx:{getRequestHeaders:()=>({})},confirm:()=>approved,
         request:async(url,init)=>{

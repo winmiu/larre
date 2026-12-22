@@ -1,3 +1,4 @@
+import {visibleState} from './scene-data.js';
 import {bindHouseRules} from './rule-manager.js';
 import { RULES } from './rpg-rules.js';
 import { describeTurn, playerIndex, stateBefore } from './rpg-engine.js';
@@ -223,7 +224,7 @@ export function setupCampaignPanel(root, handlers) {
             input.disabled = busy();
         }
         const context = ctx();
-        const state = characterState(context,p);
+        const state = visibleState(context,characterState(context,p));
         refreshTerminal(state);
         const scope=campaignScope(p);
         const entries = Object.values(state.entries).filter(e=>scope.allowsField(e.field)&&isCurrent(e));

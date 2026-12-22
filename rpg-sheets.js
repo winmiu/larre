@@ -1,3 +1,4 @@
+import {snapshotFor,canonical} from './scene-data.js';
 // The keys and table names are the interchange format used by the reference card.
 export const pages = [
     ['profile','个人档案','id-card'], ['skills','能力技能','bolt'], ['gear','武装装备','shield-halved'],
@@ -48,19 +49,12 @@ const meterTypes = {
     状态:'survival',关系:'relationships',信任:'relationships',物品:'inventory',背包:'inventory',物品栏:'inventory',仓储:'warehouse'
 };
 export function nativeMeters(ctx,selected) {
-    let data;
-    const chat = ctx?.chat ?? [];
-    for (let i = chat.length-1; i >= 0; i--) {
-        const msg = chat[i];
-        const vars = msg?.variables?.[msg.swipe_id ?? 0] ?? msg?.variables;
-        data = vars?.stat_data ?? msg?.swipe_info?.[msg.swipe_id]?.extra?.stat_data ?? msg?.extra?.stat_data;
-        if (data) break;
-    }
-    data ??= ctx?.chatMetadata?.variables?.stat_data;
+    const {data}=snapshotFor(ctx);
     const result = new Map();
     function visit(object,path) {
-        if (!object || typeof object !== 'object' || path.length>6) return;
-        for (const [k,value] of Object.entries(object)) {
+        if (!object || typeof object !== 'object' || path.length>12) return;
+        for (const [raw,child] of Object.entries(object)) {
+            const k=canonical(raw),value=Array.isArray(child)&&child.length===2&&typeof child[1]==='string'?child[0]:child;
             if (value && typeof value==='object') { visit(value,[...path,k]); continue; }
             const parent=path.at(-1);
             const container=['物品','背包','物品栏','仓储','伤口','伤势','状态','关系'].includes(parent)?parent:null;
