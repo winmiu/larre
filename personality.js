@@ -16,6 +16,12 @@ export function traitsFor(ctx,facts,who){
     const current=clean(facts.actors.get(who)?.traits);
     return {original,current};
 }
+export function storyQuote(text,quote){
+    if(!quote || typeof text!=='string')return '';
+    const clean=text.replace(/<!--[\s\S]*?-->|<(story_prep|think|thinking|analysis|status_panel|details|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+    const body=clean.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i)?.[1]??clean;
+    return body.replace(/<[^>]*>/g,'').includes(quote)?quote:'';
+}
 function selected(msg){
     const id=msg.swipe_id??0;
     const info=msg.swipe_info?.[id];
@@ -81,7 +87,7 @@ export function personalityList(ctx){
         if(!record || (scenario && record.who===main))continue;
         const person=get(record.who);
         if(record.traits)person.saved=record.traits;
-        person.rows.push({...record,floor:i+1});
+        person.rows.push({...record,quote:storyQuote(msg.mes,record.quote),floor:i+1});
     }
     return [...people.values()];
 }
@@ -143,7 +149,7 @@ export function bindPersonality(root,context){
             body.append(el('p','尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
             return;
         }
-        const label=r=>r.check?checkText(r.check)+'\n'+r.cue:r.cue || r.reason || '沿用原设';
+        const label=r=>r.check?[checkText(r.check),r.cue,r.quote?'正文摘录「'+r.quote+'」':r.check.trait && r.check.hit?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n'):r.cue || r.reason || '沿用原设';
         const ongoing=rows.findLast(r=>Object.hasOwn(r,'intent'))?.intent;
         if(ongoing)block('当前决定',ongoing);
         block('最近记录 · #'+latest.floor,label(latest));

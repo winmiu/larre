@@ -33,5 +33,5 @@ export function checkTrait(ctx,who,person,token){
 export function checkText(c){
     if(c.skip)return '当前场景无需性格判定';
     if(c.rate===null)return 'd100='+c.roll+' · '+(c.missing?'未收到有效阈值，无法核对':'等待正文判定阈值');
-    return (c.source?c.source+' · ':'')+c.name+' · d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'% · '+(c.hit?'命中':'未命中');
+    return (c.source?c.source+' · ':'')+(c.trait?'检定「'+c.trait+'」':'行为选择')+' · d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'% · '+(c.trait?(c.hit?'骰点命中':'未命中'):'未指定性格');
 }

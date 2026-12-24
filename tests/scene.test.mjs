@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cardMeters,snapshotFor,visibleState} from '../scene-data.js';
-import {traitRates,setRate} from '../trait-check.js';
+import {traitRates,setRate,checkText} from '../trait-check.js';
 import {expression,floorExpression,settleTrait} from '../expression.js';
 import {personalityList,personalityRecord} from '../personality.js';
 import {nativeMeters} from '../rpg-sheets.js';
@@ -267,4 +267,25 @@ test('multi-person choice locks a single short decision and ignores other charac
     assert.doesNotMatch(expression(ctx,turn,cardMeters(ctx,3),3).line,/先观察/);
     ctx.chat.splice(2,1);
     assert.doesNotMatch(expression(ctx,turn,cardMeters(ctx,2),2).line,/先观察/);
+});
+
+test('separate named trait, selected action and visible evidence without leaking hidden text',()=>{
+    const ctx=context('我请裴照决定。');
+    ctx.characters[0].data.personality='伪善、极度控制欲、施虐狂';
+    for(const [word,quote,expected] of [['施虐狂','他见人窘迫反而笑了',true],['伪善','只有准备稿有',false],['施虐狂','藏在状态栏',false],['不存在的特质','他见人窘迫反而笑了',false],['','',false]]){
+        const t=structuredClone(turn),facts=cardMeters(ctx,0);
+        const h=floorExpression(ctx,t,facts,0);
+        const p={turn:t,personality:personalityRecord(ctx,facts,h),log(){}};
+        const msg={mes:'<story_prep>只有准备稿有</story_prep><content>他见人窘迫反而笑了。</content><status_panel>藏在状态栏</status_panel><!--LP-'+t.token+' 65|继续调查|'+word+'|'+quote+'--><!--LR-'+t.token+' test -->'};
+        settleTrait(msg,p);
+        assert.equal(Boolean(p.personality.quote),expected);
+        assert.equal(p.personality.intent,'继续调查');
+        assert.equal(readRecord(msg.mes,t.token).record,'test');
+        if(word==='施虐狂'){
+            assert.match(checkText(p.personality.check),/施虐狂.*骰点命中/);
+            assert.match(expression(ctx,t,facts,0).line,/施虐狂/);
+            assert.doesNotMatch(expression(ctx,t,facts,0).line,/伪善/);
+        }
+        if(!word||word==='不存在的特质')assert.doesNotMatch(checkText(p.personality.check),/命中/);
+    }
 });

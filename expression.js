@@ -1,5 +1,5 @@
 import {checkTrait,checkText} from './trait-check.js';
-import {traitsFor,lastIntent,intentText} from './personality.js';
+import {traitsFor,lastIntent,intentText,storyQuote} from './personality.js';
 import {stringHash} from './reply-audit.js';
 import {castFor,isScenario} from './cast.js';
 import {mainName,named} from './scene-data.js';
@@ -17,7 +17,7 @@ function plan(ctx,index,turn,options,multi){
         return (multi?(i+1)+'.':'')+subject+(check.rate===null?'':'定'+check.rate+'%')+(prior?'〔未完：'+prior+'〕':'');
     }).join(' ');
     const format=multi?'序号:N':'N';
-    const line=list+'。'+(multi?'限互动一人。':'')+'日常跳过，同一事件延续旧决定，勿复演。仅新抉择或变故按原设、关系和处境选反应定N(0-100)，重复降权。骰'+options[0].check.roll+'≤N用它，否则取另一合理反应。只写其一，不改成败。末附<!--LP-'+turn.token+' '+format+'|决定-->，限12字，跳过填X，事毕填'+(multi?'序号:':'')+'E。';
+    const line=list+'。'+(multi?'限互动一人。':'')+'日常跳过，旧事延续勿复演。新抉择或变故先选一项相关性格原词，按关系情境定N(0-100)，重复降权。骰'+options[0].check.roll+'≤N正文须用独特言行体现该动机，若换谁都一样就改写做法；否则取另一合理反应。不改成败。末附<!--LP-'+turn.token+' '+format+'|决定|原词|正文原句片段-->各≤12字，无关填X，事毕填'+(multi?'序号:':'')+'E。';
     if(multi)return {options,line,reason:'待正文确认互动对象 · '+options.map(o=>o.who).join('、')};
     const item=options[0];
     return {...item,line,hint:'等待本楼选择',reason:item.who+' · 等待正文确认有无新抉择'};
@@ -149,15 +149,23 @@ export function settleTrait(msg,pending){
         const {who,check:base}=actor;
         const rate=skip||ended?null:base.rate??parseInt(code,10);
         const check={...base,skip:skip||ended,rate,hit:rate===null?null:base.roll<=rate};
-        const intent=rate===null || /^(?:实际)?决定$/.test(match[3]??'')?'':intentText(match[3]);
+        const [summary,word,quote]=String(match[3]??'').split('|').map(v=>v.trim());
+        const intent=rate===null || /^(?:实际)?决定$/.test(summary)?'':intentText(summary);
+        const part=intentText(word);
+        const source=actor.subject?.slice(who.length+1,-1)??'';
+        if(rate!==null && part && !/[、，；]/.test(part) && source.includes(part))check.trait=part;
+        const evidence=check.trait && quote && quote.length>=4 && quote.length<=24 && !/[<>{}]/.test(quote) ? quote : '';
         const hint=ended?'原决定已结束':skip?'无新抉择，沿用剧情':intent?'决定 · '+intent:'未收到有效决定摘要，保留原决定';
-        const line=intent?who+'本楼已决定「'+intent+'」，沿用该选择，不重复表演，不改成败。':'';
+        const focus=check.hit && check.trait?'以具体言行体现「'+check.trait+'」的动机。':'';
+        const line=intent||focus?who+'本楼'+(intent?'沿用「'+intent+'」。':'')+focus+'不重复表演，不改成败。':'';
         const result={who,check,line,hint,reason:who+' · '+checkText(check)+' · '+hint};
         if(intent||ended)result.intent=intent;
         decision.result=result;
         decision.status=who+' · '+hint;
         pending.personality=Object.assign(choices?{}:row??{},{who,check,cue:hint});
         if(intent||ended)pending.personality.intent=intent;
+        if(evidence)pending.personality.quote=storyQuote(msg.mes,evidence);
+        if(check.hit && check.trait)decision.result.reason+=pending.personality.quote?' · 正文摘录「'+pending.personality.quote+'」':' · 未核对到正文摘录';
     }
     pending.log('行为 · '+(decision.result===request?decision.status:decision.result.reason));
     return matches.length>0;
