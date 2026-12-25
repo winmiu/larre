@@ -166,6 +166,14 @@
 #larre-root .lr-trait-rate input { width:100%; min-width:0; padding:4px; text-align:center; border:1px solid var(--lr-edge); border-radius:7px; font-size:16px; }
 #larre-root .lr-trait-rate small { opacity:.8; }
 #larre-root .lr-trait-item { border-top:1px solid var(--lr-edge); padding:9px 0; line-height:1.65; white-space:pre-wrap; }
+#larre-root .lr-trait-results { overflow-wrap:anywhere; }
+#larre-root .lr-trait-draw { display:flex; flex-wrap:wrap; align-items:baseline; gap:1px 8px; padding:5px 0; line-height:1.45; }
+#larre-root .lr-trait-draw + .lr-trait-draw { border-top:1px solid var(--lr-edge); }
+#larre-root .lr-trait-draw > span:first-child { font-weight:600; margin-inline-end:auto; }
+#larre-root .lr-trait-draw > span:nth-child(2) { font-size:.9em; font-variant-numeric:tabular-nums; }
+#larre-root .lr-trait-draw > span:last-of-type { padding:1px 6px; border-radius:6px; font-size:.86em; }
+#larre-root .lr-trait-draw .lr-trait-hit { background:var(--lr-tint); font-weight:600; }
+#larre-root .lr-trait-draw > small.lr-help { flex-basis:100%; margin:0; }
 #larre-root #lr-dice { line-height:1.8; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 #larre-root #lr-dice-summary, #larre-root #lr-dice-types div { white-space:pre-line; }
 #larre-root #lr-dice-summary { padding:9px 12px; border-inline-start:3px solid var(--lr-accent); }

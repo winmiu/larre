@@ -7,6 +7,42 @@ const who='江月',token='0000000000000001';
 const act=(book,scene='',history=[],random=()=>0.3)=>decideTrait({},who,{book},token,scene,history,random);
 const prior=(trait,name=who)=>({who:name,check:{trait,hit:true},intent:'暂待观察'});
 
+const pick=(book,text,draw=()=>.5)=>decideTrait({},who,{book},token,{text,directChoice:true},[],draw);
+test('select only relevant tendencies, never the entire list by default',()=>{
+    const book='爱面子82%、极度控制欲45%、慷慨85%、好胜、遇雨时会焦躁';
+    const none=()=>assert.fail('irrelevant trait consumed a die');
+    assert.equal(pick(book,'我问她是否喝茶。',none),null);
+    assert.equal(pick(book,'我不去打扰她。',none),null);
+    assert.equal(pick(book,'我在人前走过长廊。',none),null);
+    assert.equal(pick('极度好胜','我问她是否喝茶。',none),null);
+    assert.deepEqual(pick(book,'我拒绝你的安排。').items.map(c=>c.trait),['极度控制欲']);
+    assert.deepEqual(pick(book,'我当众拒绝你的安排。').items.map(c=>c.trait).sort(),['极度控制欲','爱面子'].sort());
+    assert.deepEqual(pick(book,'我向她借钱。').items.map(c=>c.trait),['慷慨']);
+    assert.equal(pick(book,'我当众拒绝你的安排，还要借钱和打赌。').items.length,2);
+    assert.equal(pick('绝不背叛、从不撒谎','我问她是否会背叛。',none),null);
+    assert.equal(pick('谨慎、多疑、警觉','我告诉她有危险。').items.length,1);
+});
+test('conditions cover their list and reject partial or negated matches',()=>{
+    const none=()=>assert.fail('closed condition consumed a die');
+    const book='被人质疑时，沉默、退让；看到孩子受伤时护短';
+    assert.equal(pick(book,'我们吃饭，孩子在睡觉。',none),null);
+    assert.equal(pick(book,'她并未受到质疑。',none),null);
+    assert.equal(pick(book,'她受到质疑。').items.length,1);
+    assert.equal(pick(book,'那个孩子受伤了。').trait,'护短');
+    assert.equal(pick('被冒犯时75%会隐忍','有人冒犯她。').trait,'隐忍');
+    assert.equal(pick('被冒犯时75%会隐忍','有人冒犯她。').rate,75);
+    assert.equal(pick('谦虚62.5%','保持谦虚。').rate,62.5);
+});
+test('deduplicate sources and resolve both thresholds before either draw',()=>{
+    const ctx={chatMetadata:{}},person={book:'爱面子88%、好胜10%、爱面子88%',current:'爱面子、极度好胜',original:'好胜50%、内向'};
+    let calls=0;
+    const result=decideTrait(ctx,who,person,token,{text:'我当众向她发起挑战。'},[],()=>{
+        calls++;setRate(ctx,who,'主要性格',100);person.book='温和';return .4;
+    });
+    assert.equal(calls,2);
+    assert.deepEqual(result.items.map(c=>[c.trait,c.rate,c.hit]),[['爱面子',88,true],['好胜',10,false]]);
+});
+
 test('one draw follows selection, changing the token or draw cannot change the terms',()=>{
     const ctx={chatMetadata:{}},person={book:'性格阈值38%｜安静、直率82%'};
     let calls=0;

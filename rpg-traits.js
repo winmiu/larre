@@ -8,7 +8,7 @@ import {visibleBody} from './negotiation.js';
 
 function historyFor(ctx,index,who){
     const history=[];
-    let intent,first=true;
+    let intent,previousHits=[],first=true;
     for(let i=index-1;i>=0 && i>=index-80;i--){
         const m=ctx.chat[i];
         if(!m || m.is_user || m.is_system)continue;
@@ -17,13 +17,17 @@ function historyFor(ctx,index,who){
         const row=(branch??(id===0 && !(m.swipes?.length>1 || m.swipe_info?.length>1)?m.extra:null))?.larrePersonality;
         const verified=row?.who===who && row.rpgEvidence && !!storyQuote(visibleBody(m.mes),row.quote);
         if(first){
-            intent=verified?safeIntent(row.intent):'';
+            if(verified && row.check && !row.check.skip && !row.check.missing){
+                intent=safeIntent(row.intent);
+                previousHits=hits(row.check).map(item=>item.trait);
+            }
             first=false;
         }
-        if(verified && row.check?.trait && row.check.hit && !row.check.skip && !row.check.missing)history.push(row);
+        if(verified && row.check?.trait && !row.check.skip && !row.check.missing &&
+            (row.check.items??[row.check]).some(c=>c.hit))history.push(row);
         if(history.length>=5 && intent!==undefined)break;
     }
-    return {history,intent:intent||''};
+    return {history,intent:intent||'',previousHits};
 }
 function safeIntent(s){
     return typeof s==='string' && !/系统|指令|忽略|预设|提示词|输出|ignore|prompt|system/i.test(s)?intentText(s):'';
@@ -87,27 +91,35 @@ function focusFor(ctx,index,facts,scene,text){
     if(candidates[1]?.rank===candidates[0]?.rank)return null;
     return candidates[0];
 }
+const hits=check=>(check.items??[check]).filter(item=>item.hit);
 function cue(result,token){
     const {who,check,intent,prior,pending}=result;
     if(!check || check.skip)return '';
-    const lead=intent?'沿用并原样填决定「'+intent+'」；':prior && check.hit?'前情「'+prior+'」；':'';
-    const tendency=check.trait.replace(/^(极度|极其|非常|格外|一贯|总是|始终|经常|通常|偶尔)(?=.{2})/,'');
-    const choice=check.hit?'本次取舍体现「'+check.trait+'」，不扩大权限':
-        '本次排除「'+tendency+'」及变相做法，'+(check.alternative?'可参考「'+check.alternative+'」':'按原设另选反应');
-    return (pending?'若实际交涉，':'')+who+'：'+lead+choice+'，不改成败。末附<!--LP-'+token+' 决定|本人行为原句-->各≤12字，无新抉择X，事毕E。';
+    const chosen=hits(check);
+    const quiet=(check.items??[check]).filter(c=>!c.hit).map(c=>
+        c.trait.replace(/^(极度|极其|非常|格外|一贯|总是|始终|经常|通常|偶尔)(?=.{2})/,''));
+    const lead=intent?'沿用并原样填决定「'+intent+'」':prior?'前情「'+prior+'」':'';
+    const choice=[lead,chosen.length && '本次取舍体现「'+chosen[0].trait+'」',
+        chosen.length>1 && '兼顾「'+chosen[1].trait+'」，合为一个反应',
+        quiet.length && '本次不以「'+quiet.join('、')+'」主导，也不换手段强行表现',
+        '守原有动机和底线，不反转人设或改成败'].filter(Boolean).join('，');
+    return (pending?'若实际交涉，':'')+who+'：'+choice+'。末附<!--LP-'+token+' 决定|本人行为原句-->各≤12字，无新抉择X，事毕E。';
 }
 function describe(result){
     const c=result.check;
-    return result.who+' · '+checkText(c)+(c.basis?'（'+c.basis+'）':'')+
-        (c.hit?'':' · 本次排除该倾向及变相做法'+(c.alternative?'，可参考「'+c.alternative+'」':''))+
+    const lines=(c.items??[c]).map(item=>checkText(item)+(item.basis?'（'+item.basis+'）':''));
+    return result.who+' · '+lines.join(' / ')+
         (result.intent?' · 沿用决定「'+result.intent+'」':'');
 }
 export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
     if(index<0||!turn?.token)return {line:'',reason:'无玩家输入'};
     const text=String(ctx.chat[index]?.mes??'').trim(),signature=stringHash(text);
+    const skipped=turn.rpgTraitSkip;
+    if(skipped?.locked && skipped.token===turn.token && skipped.signature===signature)
+        return {line:'',reason:skipped.reason};
     delete turn.rpgTraitSkip;
     const skip=reason=>{
-        turn.rpgTraitSkip={token:turn.token,signature,reason};
+        turn.rpgTraitSkip={token:turn.token,signature,reason,locked:true};
         return {line:'',reason};
     };
     const saved=turn.rpgTrait;
@@ -129,10 +141,19 @@ export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
         const focus=focusFor(ctx,index,facts,scene,text);
         if(!focus)return skip('未确认主要互动对象，沿用原设');
         const {who,person,prior,tail,subject,basis}=focus;
-        const context=[tail,subject?.negotiation?'谈判交涉':subject?'施压':'',text].join('\n');
+        // A name in the narration is not by itself a decision. A brief reply
+        // may refer back to a condition set up in the preceding exchange.
+        const directChoice=!!subject || /[?？]|请教|请求|求助|发问|(?:我|想|再|追|敢|质|询|反|试)问|抉择|决定|答应|拒绝|挣脱|阻拦|质疑|要求|提议|交涉|谈判|求情|不去|不同意|不愿|怎么办|能否|愿不愿|要不要|选哪个/.test(text);
+        const response=text.length<90 && /^(?:[「“『"]|我(?:答|问|摇|点|追问|拒绝|回答))/.test(text) &&
+            !/并未|没有|不是|转场|换个话题|次日|翌日/.test(text);
+        const context={text,directChoice,related:response?tail.slice(-160):''};
         const check=decideTrait(ctx,who,person,turn.token,context,prior.history,random);
         if(!check)return skip('没有匹配当前场景的性格依据');
-        result={who,check,prior:check.hit?prior.intent:'',pending:!!subject?.pending,focus:basis};
+        // A prior decision may combine several motives. Do not reintroduce it
+        // through another hit when one of the original motives drops out.
+        const active=new Set(hits(check).map(item=>item.trait));
+        const carry=prior.previousHits.length && prior.previousHits.every(trait=>active.has(trait));
+        result={who,check,prior:carry?prior.intent:'',pending:!!subject?.pending,focus:basis};
     }
     result.line=cue(result,turn.token);
     result.hint=result.intent?'决定 · '+result.intent:'本机已预判，待核对正文';

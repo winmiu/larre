@@ -1,5 +1,5 @@
 import {versionPicker} from './version-switch.js';
-export const installed = {version:'0.4.14', notes:'修bug'};
+export const installed = {version:'0.4.15', notes:'修bug'};
 const history=[installed,{version:'0.4.13', notes:'跑团模式新增人物性格检定。在「本局主页 → 人物性格」查看原设与记录。遇到关键选择时，结合角色卡、世界书和剧情，先定概率再掷骰，同一件事延续已有决定。谈判按双方筹码对抗，成功最多争取一项让步，不替第三方做主。修复部分谈判漏判，末楼漏记且原记录匹配时，可在「本楼结算」按原骰补记。优化手机和平板弹出键盘时的浮窗和人物数值编辑。'}];
 const project='https://github.com/winmiu/larre';
 const manifest='https://raw.githubusercontent.com/winmiu/larre/main/manifest.json';

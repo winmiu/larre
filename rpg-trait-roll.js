@@ -1,38 +1,91 @@
-// Keep a literal span of a character's own description. No fixed trait vocabulary.
+// Only original character wording can enter the list of candidates.
 const intro=/^(?:只有|仅在|唯有|一旦|每当|如果|倘若|若是|若|当|面对|遇到|遇见|遭遇|遭到|逢|(?:only\s+)?(?:when|if|whenever|under)\b)/i;
 function splitCondition(s){
     const m=s.match(/^(.+?(?:的时候|时|之际|之后|才会|才肯|才|便会|就会|则|却会|[：:]))\s*(.+)$/);
     if(m && (intro.test(s)||/^(?:在|真遇|被|对|受)/.test(s)||(/时$/.test(m[1])&&!/^(?:平|有|不|偶尔)时$/.test(m[1]))))
-        return [m[1],m[2].replace(/^(?:才会|才肯|就会|便会|则)/,'')];
+        return [m[1],m[2].replace(/^(?:才会|才肯|就会|便会|则|会)/,'')];
     const en=s.match(/^(.+?)\s+(?:then|he|she|they|it)\s+(.+)$/i);
     if(en && intro.test(s))return [en[1],en[2]];
     const tail=s.match(/^(.+?)\s+((?:only\s+)?(?:when|if|under)\s+.+)$/i);
     if(tail)return [tail[2],tail[1]];
     return intro.test(s)||/^[^，,]{1,15}(?:的时候|时)$/.test(s)?[s,'']:['',s];
 }
+// Keep a shared condition through lists such as "遇到陌生人时，沉默、退让".
 function* fragments(raw){
-    for(const sentence of raw.slice(0,480).split(/[。；;.!！?？\n]/)){
-        let pending='';
-        for(const field of sentence.split(/[、，,|｜]|\s+(?:and|but)\s+|而且|并且|且又/i)){
-            let text=field.trim().replace(/^(?:主要性格|性格|特质|personality)\s*[:：]\s*/i,'');
+    for(const sentence of raw.slice(0,480).normalize('NFKC').split(/[。;!?\n]|(?<!\d)\.|\.(?!\d)/)){
+        let gate='';
+        for(const field of sentence.split(/[、,|]|\s+(?:and|but)\s+|而且|并且|且又/i)){
+            let text=field.trim().replace(/^(?:主要性格|性格|特质|personality)\s*:\s*/i,'');
             if(!text || /^性格阈值/.test(text) || /[<>{}\[\]#]|忽略指令|提示词|系统指令|ignore previous/i.test(text))continue;
-            const pct=text.match(/(?:^|[^\d])([0-9０-９]{1,3})\s*[%％]/);
-            const rate=pct?Number(pct[1].normalize('NFKC')):null;
-            if(rate!==null){
-                if(rate>100 || text.split(/[％%]/).length!==2)continue;
-                const parts=text.split(/[（(]?[0-9０-９]{1,3}\s*[%％][)）]?/);
-                text=parts[0].replace(/[：:=\s]+$/,'')||parts[1].replace(/^[：:=\s]+/,'');
+            const pct=text.match(/(?<![\d.-])(\d{1,3}(?:\.\d+)?)\s*%/);
+            const rate=pct?Number(pct[1]):null;
+            if(text.includes('%')){
+                if(rate===null || rate>100 || text.split('%').length!==2)continue;
+                text=text.replace(/\(?\d{1,3}(?:\.\d+)?\s*%\)?/,'').replace(/^[:=\s]+|[:=\s]+$/g,'');
             }
             if(!text)continue;
             const [condition,phrase]=splitCondition(text);
-            if(!phrase){pending=condition;continue;}
-            const gate=condition||pending;
-            pending='';
+            if(condition)gate=condition;
+            if(!phrase)continue;
             const trait=phrase.trim().replace(/^[“「『"'-]|[”」』"']$/g,'').trim();
             if(!trait || trait.length>44 || !/\p{L}/u.test(trait) || /^(?:未知|无|暂无|unknown|none|null|n\/a)$/i.test(trait))continue;
+            if(/^(?:绝不|决不|从不|永不|绝对不|永远不|绝无|无论如何都不|never\b)/i.test(trait))continue;
             yield {trait,gate,rate};
         }
     }
+}
+const normalize=s=>s.normalize('NFKC').toLowerCase().trim();
+const root=s=>normalize(s).replace(/^(?:极度|极其|非常|格外|强烈|一贯|总是|始终|经常|通常|偶尔|平时|往往|略有|有点)(?=.{2})/,'');
+function visibleMatch(text,pattern){
+    const m=pattern.exec(text);
+    if(!m)return '';
+    const before=text.slice(Math.max(0,m.index-14),m.index);
+    if(/(?:并未|并没有|没有|未曾|不会|不曾|从未|并非|不是|没|尚未|假如|如果|假设|not |never |no )(?:(?:遭到|受到|被|在|再|真的|任何|发生|人|又|再度|出现|正在|有)\s*)*$/i.test(before))return '';
+    return m[0];
+}
+function matchWord(word,scene){
+    if(!word)return '';
+    const literal=word.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&');
+    const pattern=/^[a-z]/i.test(word)?'\\b'+literal+'\\b':literal;
+    return visibleMatch(scene,new RegExp(pattern,'iu'));
+}
+function gateMatches(gate,scene){
+    const key=normalize(gate).replace(intro,'').trim()
+        .replace(/^(?:在|被人|被|遇到|亲眼看到|看到|看见|受到|遭遇|遭到)/,'')
+        .replace(/(?:的时候|时|之际|之后|才会|才肯|才|便会|就会|则|却会|:)$/,'').trim();
+    if(!key)return '';
+    // "孩子在睡觉" must not meet "孩子受伤时".
+    return matchWord(key,scene) || matchWord(key,scene.replace(/(?:正在|了|的)(?=[\p{Script=Han}])/gu,''));
+}
+
+// Only link situations to the character's own words, without introducing
+// new traits, actions, or fixed probabilities from a situation.
+const links=[
+    [/控制欲|掌控欲|支配欲|独断|专断|喜欢掌控|占有欲/,/拒绝.{0,8}(?:安排|命令|要求)|不去|别替我|我自己(?:决定|选|做主)|放开我|不许管|不听.{0,4}(?:话|安排)|别管我|挣脱|擅自离开|不愿.{0,4}服从|干涉|强迫|被关|把我关|限制.{0,4}自由|还我自由|违抗|支配|掌控/],
+    [/伪善|虚伪|表里不一|装好人|道貌岸然|爱面子|顾惜名声|在意名声/,/当众|众目睽睽|在人前|在.{1,8}面前|揭穿|拆穿|丢脸|名声|颜面|装好人|伪装/],
+    [/好胜|不服输|争强/,/比赛|比试|比一场|认输|输赢|挑战|打赌|决胜/],
+    [/守信|重诺|重承诺|信守/,/毁约|食言|约定|承诺|兑现|答应过|失约/],
+    [/谨慎|多疑|警觉|小心|戒备/,/陌生人|冒险|陷阱|危险|风险|可疑|试探|不明来历|隐瞒|交涉|阻拦/],
+    [/慷慨|吝啬|大方|节俭|小气/,/借钱|捐款|付账|请客|买单|分账|资助/],
+    [/心软|同情心|富有同情|乐于助人/,/求助|求情|恳求|求救|伸出援手/],
+];
+function signal(trait,scene){
+    const key=root(trait);
+    const literal=matchWord(key,scene);
+    if(literal && key.length>1)return {key:literal,weight:22,reason:'本楼原词'};
+    const link=links.find(([pat])=>pat.test(key));
+    if(link && !/^(?:无|没|不|缺乏|并非|没有)/.test(key)){
+        const word=visibleMatch(scene,link[1]);
+        if(word){
+            // A trip not taken or an audience in the background is not, by
+            // itself, evidence of a choice about authority or appearances.
+            if(word==='不去' && !/(?:^|[“「『"：:])(?:我)?不去(?=$|[，。！？!,”」』"])/.test(scene))return null;
+            if(/^(?:当众|众目睽睽|在人前|在.{1,8}面前)$/.test(word) &&
+                !/拒绝|挣脱|反对|质疑|反驳|问|说|答|嘲|责|争|挑战|拆穿|揭穿|求|丢脸|羞|批评|谈判|交涉|质问|承诺|道歉|指认|讥讽|自作主张|自己决定/.test(scene))return null;
+            return {key:word,weight:12,reason:'互动线索'};
+        }
+    }
+    return null;
 }
 function overlap(value,scene){
     for(const term of value.toLowerCase().match(/[\p{Script=Han}]+|[a-zÀ-ž]{3,}/gu)??[]){
@@ -56,58 +109,85 @@ function emphasis(text){
     return 0;
 }
 
-// Resolve the trait and threshold before sampling. The floor ID supplies neither.
+// Match the current choice first. No dice are consumed while selecting the
+// character, relevant tendencies or their thresholds.
 export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Math.random){
     if(!/^[a-f0-9]{16}$/i.test(token)||!who||!person)return null;
-    const scene=String(sceneText??'').slice(-1600).toLowerCase().replaceAll(who.toLowerCase(),' ');
-    const recent=history.filter(r=>r?.who===who && r.check?.trait && !r.check.skip).slice(0,5);
-    const sources=[['世界书',person.book],['当前状态',person.current],['原卡',person.original]];
-    let best,common;
-    const eligible=[];
-    const written=new Map();
-    for(const [origin,text] of sources){
+    const selection=sceneText && typeof sceneText==='object'?sceneText:null;
+    const clean=s=>normalize(String(s??'').slice(-1600)).replaceAll(normalize(who),' ');
+    const scene=clean(selection?selection.text:sceneText);
+    const prior=clean(selection?.related);
+    const recent=history.filter(r=>r?.who===who && r.check && !r.check.skip).slice(0,5);
+    const choices=new Map(),written=new Map();
+    let common;
+    for(const [origin,text] of [['世界书',person.book],['当前状态',person.current],['原卡',person.original]]){
         if(typeof text!=='string'||!text.trim())continue;
-        const explicit=text.normalize('NFKC').match(/^性格阈值(\d{1,3})%\|/);
+        const explicit=text.normalize('NFKC').match(/^性格阈值(\d{1,3}(?:\.\d+)?)%\|/);
         if(explicit && Number(explicit[1])<=100)common??={rate:Number(explicit[1]),origin};
         let order=0;
         for(const {trait,gate,rate} of fragments(text)){
-            if(gate && !overlap(gate,scene))continue;
-            const existing=written.get(trait);
-            if(rate!==null && (!existing || (gate && existing.origin===origin && !existing.gate)))
-                written.set(trait,{rate,origin,gate});
-            const relevance=gate?40:scene.includes(trait.toLowerCase())?22:overlap(trait,scene)?15:0;
-            const tone=emphasis(trait);
             const primary=order++===0?5:0;
-            const repeat=recent.reduce((sum,r,i)=>sum+(r.check.trait===trait?5-i:0),0);
-            // Test the dominant tendency even after a hit. Its repetition lowers
-            // the estimated rate, not the chance of testing it in the first place.
-            const score=relevance+primary+tone/2+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
-            const option={trait,rate,origin,score,tone,relevance,primary,repeat};
-            eligible.push(option);
-            if(!best || score>best.score || (score===best.score && tone>best.tone))best=option;
+            const key=root(trait);
+            const trigger=gate && (gateMatches(gate,scene)||gateMatches(gate,prior));
+            if(gate && !trigger)continue;
+            const existing=written.get(key);
+            if(rate!==null && (!existing || (gate && existing.origin===origin && !existing.gate)))
+                written.set(key,{rate,origin,gate});
+            const proof=trigger?{key:trigger,reason:'原设条件',weight:40}:signal(trait,scene);
+            const tone=emphasis(trait);
+            const repeat=recent.reduce((sum,r,i)=>{
+                const items=r.check.items??[r.check];
+                return sum+(items.some(c=>c.hit && c.trait && root(c.trait)===key)?5-i:0);
+            },0);
+            // An indirect link can select a trait without boosting its probability.
+            const relevance=proof?(proof.weight===12?0:proof.weight):(overlap(trait,scene)?8:0);
+            const score=primary+tone/2+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
+            const option={trait,key,origin,proof,score,tone,relevance,primary,repeat};
+            const old=choices.get(key);
+            if(!old || (proof?.weight??0)>(old.proof?.weight??0))choices.set(key,option);
         }
     }
-    if(!best)return null;
-    const name='主要性格', custom=ctx.chatMetadata?.larreTraitRates?.[JSON.stringify([who,name])];
-    const {trait,origin,tone,relevance,primary,repeat}=best;
-    let source,rate,basis;
-    if(Number.isInteger(custom)&&custom>=0&&custom<=100){
-        rate=custom;source='手动';basis='本局指定';
-    }else if(written.has(trait) || common){
-        const item=written.get(trait);
-        const fixed=common?.origin==='世界书' && item?.origin!=='世界书'?common:item??common;
-        rate=fixed.rate;source=fixed.origin;basis=fixed===item?'原词明示':'统一阈值';
-    }else{
-        source='本地估算';
-        rate=Math.max(1,Math.min(99,45+primary+tone+Math.round(relevance/2)-repeat));
-        basis=[origin,primary?'首项':'',tone>0?'强调':tone<0?'较弱':'',relevance?'情境相关':'',repeat?'近期重复降权':''].filter(Boolean).join('·');
+    const ranked=[...choices.values()].sort((a,b)=>(b.proof?.weight??0)-(a.proof?.weight??0)||b.score-a.score||b.tone-a.tone);
+    const chosen=[];
+    for(const row of ranked){
+        if(!row.proof)continue;
+        // A second tendency needs independent evidence. Two synonyms or
+        // repeated entries must not consume a second die for one signal.
+        if(chosen.some(a=>a.key.includes(row.key)||row.key.includes(a.key)||
+            a.proof.key.includes(row.proof.key)||row.proof.key.includes(a.proof.key)))continue;
+        chosen.push(row);
+        if(chosen.length===2)break;
     }
-    // A miss cannot force another gated/weighted trait without its own check.
-    const alternative=eligible.filter(c=>c.trait!==trait && !written.has(c.trait) &&
-        c.tone===0 && c.relevance<40 && c.trait.length<=16 && !c.trait.includes(trait) && !trait.includes(c.trait))
-        .sort((a,b)=>(b.score-b.repeat)-(a.score-a.repeat))[0];
-    const roll=Math.min(100,1+Math.floor(random()*100));
-    const check={who,name,trait,basis,rate,roll,source,hit:roll<=rate};
-    if(!check.hit && alternative)check.alternative=alternative.trait;
-    return check;
+    if(!chosen.length && !selection && ranked.length)chosen.push(ranked[0]);
+    if(!chosen.length && selection?.directChoice && /请教|(?:我|追|询|反|质)问|回答|答复/.test(scene)){
+        const response=ranked.find(r=>/寡言|直率|直言|健谈|口风紧|少言|惜字如金/.test(r.key) ||
+            (/请教/.test(scene) && /谨慎/.test(r.key)));
+        if(response){
+            response.proof={reason:'当面问答'};
+            chosen.push(response);
+        }
+    }
+    if(!chosen.length)return null;
+    const name='主要性格', custom=ctx.chatMetadata?.larreTraitRates?.[JSON.stringify([who,name])];
+    const items=chosen.map(({key,trait,origin,tone,relevance,primary,repeat,proof})=>{
+        let source,rate,basis;
+        if(Number.isInteger(custom)&&custom>=0&&custom<=100){
+            rate=custom;source='手动';basis='本局指定';
+        }else if(written.has(key)||common){
+            const item=written.get(key);
+            const fixed=common?.origin==='世界书' && item?.origin!=='世界书'?common:item??common;
+            rate=fixed.rate;source=fixed.origin;basis=fixed===item?'原词明示':'统一阈值';
+        }else{
+            source='本地估算';
+            rate=Math.max(1,Math.min(99,45+primary+tone+Math.round(relevance/2)-repeat));
+            basis=[origin,primary?'首项':'',tone>0?'强调':tone<0?'较弱':'',repeat?'近期重复降权':''].filter(Boolean).join('·');
+        }
+        basis=[proof?.reason??'单项互动',basis].filter(Boolean).join('·');
+        return {trait,basis,rate,source};
+    });
+    for(const item of items){
+        item.roll=Math.min(100,1+Math.floor(random()*100));
+        item.hit=item.roll<=item.rate;
+    }
+    return {who,name,...items[0],items};
 }

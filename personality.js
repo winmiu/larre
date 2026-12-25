@@ -161,7 +161,7 @@ export function bindPersonality(root,context,larre=()=>false){
         count.textContent=rows.length+' 楼记录';
         function block(title,value){
             const card=el('article','','lr-trait-card');
-            card.append(el('strong',title),el('div',value));body.append(card);
+            card.append(el('strong',title),typeof value==='string'?el('div',value):value);body.append(card);
         }
         if(original)block('原卡性格',original);
         if(person.book && person.book!==original)block('世界书性格',person.book);
@@ -171,7 +171,7 @@ export function bindPersonality(root,context,larre=()=>false){
         const rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','行为选择概率'),el('small',larre()?'先定阈值再掷骰。优先读明示概率，缺省时按原设、情境与近期行为估算。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
+            box.append(el('strong','行为选择概率'),el('small',rpg?'只检定与本次抉择相关的倾向，可能只选一项，日常可跳过。各项独立掷骰，优先用明示概率。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';
@@ -188,7 +188,7 @@ export function bindPersonality(root,context,larre=()=>false){
                 });
                 line.append(el('span',rule.name),source,input,el('span','%'));box.append(line);
             }
-            box.append(el('small','手填覆盖本局，清空恢复自动。改动从新楼或手动重掷开始。'));
+            box.append(el('small',rpg?'手填后，本局该人物入选的各项统一用此阈值。清空恢复自动，新楼或手动重掷时生效。':'手填覆盖本局，清空恢复自动。改动从新楼或手动重掷开始。'));
             body.append(box);
         }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
         const player=ctx.chat?.findLast(m=>m.is_user);
@@ -208,22 +208,45 @@ export function bindPersonality(root,context,larre=()=>false){
                 local && !r.check.skip && r.check.alternative && '未命中，提示另选反应，可参考「'+r.check.alternative+'」',r.cue,
                 r.quote?'正文摘录「'+r.quote+'」':missing && !r.cue?.includes('待确认')?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n');
         };
+        const hasItems=r=>rpg && !r.check?.skip && Array.isArray(r.check?.items) && r.check.items.length>0;
+        function recordBody(r){
+            if(!hasItems(r))return el('div',label(r));
+            const list=el('div','','lr-trait-results');
+            for(const c of r.check.items){
+                const line=el('div','','lr-trait-draw');
+                const score='d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'%';
+                line.append(el('span',c.trait),el('span',score),el('span',c.hit?'命中':'未命中',c.hit?'lr-trait-hit':''));
+                const note=[...new Set([c.source,c.basis].filter(Boolean))].join(' · ');
+                if(note)line.append(el('small',note,'lr-help'));
+                list.append(line);
+            }
+            if(r.cue)list.append(el('div',r.cue));
+            if(r.quote)list.append(el('div','正文摘录「'+r.quote+'」'));
+            else if(!r.cue?.includes('待确认'))list.append(el('div','未核对到正文摘录，表现待确认'));
+            return list;
+        }
         const last=rows.findLast(r=>Object.hasOwn(r,'intent'));
         if(!rpg && last?.intent)block('当前决定',last.intent);
         const title=!rpg?'最近记录':latest.floor===view.floor?'本楼记录':'历史最近记录';
-        block(title+' · #'+latest.floor,label(latest));
+        block(title+' · #'+latest.floor,recordBody(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);
+        const selective=history.some(hasItems);
+        if(selective)body.append(el('p','命中的倾向融入同一次选择，不必逐项外显。未命中只表示这次不突出，原性格不变。摘录仅供对照本次选择。','lr-help'));
         if(history.length){
             const details=el('details','','lr-trait-history');
             details.append(el('summary','设定与检定记录 · '+history.length));
-            for(const r of history.reverse()){
-                const item=el('div','','lr-trait-item');
-                item.append(el('strong','#'+r.floor));
-                if(r.traits?.original)item.append(el('div','原卡 · '+r.traits.original));
-                if(r.traits?.current)item.append(el('div','MVU · '+r.traits.current));
-                if(r.check || r.cue)item.append(el('div',label(r)));
-                details.append(item);
+            function showHistory(){
+                for(const r of history.reverse()){
+                    const item=el('div','','lr-trait-item');
+                    item.append(el('strong','#'+r.floor));
+                    if(r.traits?.original)item.append(el('div','原卡 · '+r.traits.original));
+                    if(r.traits?.current)item.append(el('div','MVU · '+r.traits.current));
+                    if(r.check || r.cue)item.append(recordBody(r));
+                    details.append(item);
+                }
             }
+            if(selective)details.addEventListener('toggle',showHistory,{once:true});
+            else showHistory();
             body.append(details);
         }
         body.append(el('small','延续未完的决定，遇到新变故再判，不修改角色卡。','lr-help'));
