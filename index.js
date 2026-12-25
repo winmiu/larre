@@ -3,6 +3,7 @@ import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
 import {floorExpression,settleTrait} from './expression.js';
+import {boundaryFor,boundaryPrompt,unverified} from './world-boundary.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
@@ -471,6 +472,8 @@ function receiveVerdict(id, type) {
     if (owner[FLOOR_FIELD] !== pending.turn) return;
     const foreignRecord = /<!--LR-[a-f0-9]{16}\s/.test(msg.mes) && !msg.mes.includes('<!--LR-'+pending.turn.token) && !readRecord(msg.mes,pending.turn.token);
     if (!foreignRecord && settleTrait(msg,pending)) ctx.updateMessageBlock?.(id,msg);
+    if(!foreignRecord)for(const claim of unverified(pending.boundary,msg.mes))
+        pending.log('正文待核 · '+claim.reason+'。保留原文，不据此授予权限或知识。','notice');
     if (pending.inline) { receiveInline(ctx,msg,id,pending); return; }
     clearInjection();
     if (pending.campaign) {
@@ -513,7 +516,7 @@ function receiveVerdict(id, type) {
         pending.log('收到其他楼层或骰组的记录，已忽略，继续等待本楼裁定。','notice');
         return;
     }
-    const review = inspectReply(pending.turn,msg,item,pending.type);
+    const review = inspectReply(pending.turn,msg,item,pending.type,pending.boundary);
     finishPending();
     if (item) {
         msg.mes = item.body;
@@ -525,7 +528,7 @@ function receiveVerdict(id, type) {
                 const info = msg.swipe_info?.[i];
                 if (info && i !== msg.swipe_id) {
                     info.extra ??= {};
-                    const alternate = inspectVerdict(pending.turn,swipe.record,false,true);
+                    const alternate = inspectVerdict(pending.turn,swipe.record,false,true,pending.boundary);
                     saveAudit({mes:swipe.body,extra:info.extra},pending.turn,alternate.verdict,alternate.problem);
                 }
             }
@@ -587,6 +590,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             return;
         }
         const {turn, label, source} = floorTurn(ctx, cfg, key);
+        const boundary=plus?null:boundaryFor(ctx,playerIndex(ctx));
         if(!plus && !turn.verdict)turn.characterHint=classicStats(ctx,profile);
         let judged = false;
         let judgeCancelled = false;
@@ -627,7 +631,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             const timeout = setTimeout(() => controller.abort('timeout'), 60000);
             try {
                 log(mode + '：准备本楼裁判请求，正文等待裁定。');
-                const verdict = await judgeFloor(ctx, cfg, turn, standardNotes, controller.signal, log);
+                const verdict = await judgeFloor(ctx, cfg, turn, standardNotes, controller.signal, log,boundary);
                 if (controller.signal.aborted) throw new Error('裁判请求已取消');
                 if (key !== chatKey() || !isEnabledHere() || currentFloor(ctx,cfg,key).owner[FLOOR_FIELD] !== turn) { abort(true); return; }
                 turn.verdict = verdict;
@@ -659,7 +663,10 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const hint=floorExpression(ctx,turn,facts,index);
         log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
-        const prompt=hint.line?'【本楼行为】'+hint.line+'\n'+basePrompt:basePrompt;
+        const bounds=inline?.boundary??boundary??boundaryFor(ctx,index);
+        const rule=boundaryPrompt(bounds,!plus);
+        if(rule)log(rule);
+        const prompt=[!inline && !campaign && !turn.verdict && rule,hint.line && '【本楼行为】'+hint.line,basePrompt].filter(Boolean).join('\n');
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
@@ -672,7 +679,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, inline, report, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
+        pendingVerdict = {turn, key, type, log, campaign, inline, report, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);

@@ -1,5 +1,6 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
 import {rememberCast} from './cast.js';
+import {rememberBoundaries} from './world-boundary.js';
 import {bindPersonality} from './personality.js';
 import {snapshotFor,visibleState} from './scene-data.js';
 import { guide } from './rpg-guide.js';
@@ -242,6 +243,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             const result = await currentTables(ctx,selected);
             if (serial !== revision || getKey()!==key) return;
             if(result.cast)rememberCast(ctx,result.cast);
+            if(result.boundaries)rememberBoundaries(ctx,result.boundaries);
             tables = result.tables; partial = result.partial;
         } catch { if (serial === revision) partial = true; }
         finally { if (serial === revision) { pending = false; render(); } }

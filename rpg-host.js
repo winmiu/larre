@@ -1,4 +1,5 @@
 import {cardMeters,visibleState} from './scene-data.js';
+import {boundaryFor} from './world-boundary.js';
 import {campaignInstructions, diceNeeded, readPlan, sceneHints, resolveNames} from './rpg-input.js';
 import {campaignScope} from './rpg-scope.js';
 import {floorDice} from './scene-check.js';
@@ -63,7 +64,10 @@ function frameFor(ctx,turn,profile) {
     const state=scope.state(visibleState(ctx,characterState(ctx,profile,stateBefore(ctx)),index));
     const message=String(ctx.chat[index]?.mes??''), text=stringHash(message);
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
-    return {state,scope,text,index,dossier,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints:sceneHints(scope,message)};
+    const boundary=boundaryFor(ctx,index,state.player);
+    const hints=sceneHints(scope,message);
+    if(boundary.cases.length)hints.lead='';
+    return {state,scope,text,index,dossier,boundary,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints};
 }
 
 export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signal,random,log) {
@@ -107,7 +111,14 @@ export function prepareInline(ctx,turn,profile,random) {
     }
     const enroll=enrollment?dossierPrompt(enrollment,scope,known):'';
     let preview,proposal;
-    if(hints.lead && !enrollment && scope.rules.length) {
+    const single=frame.boundary.cases.length===1 && frame.boundary.cases[0];
+    if(single?.kind==='opposed' && !enrollment && scope.rules.length && !/如果|假如|可能|是否|别|不要|阻止|听说|打算|说过|然后|接着|或者|转述/.test(hints.text)){
+        const check={who:single.actor,opponent:single.other,kind:'opposed',goal:'争取谈判',attribute:'威慑',opponentAttribute:'意志'};
+        const plan=readPlan({checks:[check]},scope);
+        let pos=0;
+        const roll=settle(plan,{state,scope,limit,boundary:frame.boundary,rollDie:()=>dice[20][pos++]}).rolls[0];
+        if(roll?.social){proposal=check;preview=roll;}
+    }else if(hints.lead && !enrollment && scope.rules.length) {
         proposal=resolveNames({...hints.example,dc:scope.house.dc[2]},state,hints,true);
         const plan=readPlan({checks:[proposal]},scope);
         preview=settle(plan,{state,scope,limit,rollDie:()=>dice[20][0]}).rolls[0];
@@ -116,19 +127,21 @@ export function prepareInline(ctx,turn,profile,random) {
     return {...frame,prompt,dice,owned:facts.protectedFields,enrollment,known,random,preview,proposal};
 }
 
-function checkReports(plan,rolls) {
+function checkReports(plan,rolls,corrections) {
     const expected=plan.expected;
     if(expected!==undefined && (!Array.isArray(expected)||expected.length!==plan.checks.length))
         throw Error('检定和所报结果 expected 未逐项对应');
     const aliases={'成':true,'败':false,'成功':true,'失败':false,'true':true,'false':false,'未触发':null,'null':null};
     for(let i=0;i<plan.checks.length;i++) {
         const roll=rolls[i], c=plan.checks[i];
-        if(roll.outOfScope)continue;
+        if(roll.outOfScope || roll.blocked)continue;
         const actual=roll.skipped?null:['event','table'].includes(roll.kind)?roll.detail:roll.success;
         for(const reported of [expected?.[i],c.expected,c.success,c.result]) {
             if(reported===undefined)continue;
             const result=typeof actual!=='string' && typeof reported==='string' && Object.hasOwn(aliases,reported.trim())?aliases[reported.trim()]:reported;
-            if(result!==actual)throw Error('第'+(i+1)+'项「'+roll.name+'」与本机骰序核对不符，本机为'+(actual===true?'成功':actual===false?'失败':actual??'未触发'));
+            if(result!==actual && roll.social){
+                corrections.add('第'+(i+1)+'项交涉与所报结果不符，按双方实际骰点记为'+(actual?'成功':'失败')+'。');
+            }else if(result!==actual)throw Error('第'+(i+1)+'项「'+roll.name+'」与本机骰序核对不符，本机为'+(actual===true?'成功':actual===false?'失败':actual??'未触发'));
         }
     }
 }
@@ -154,13 +167,20 @@ function resolve(turn,frame,plan,source,keepChecks) {
         }
     }
     let verified,checked,checkedRolls;
+    const corrections=new Set();
     const onChecks=(counts,rolls)=>{checked=counts;checkedRolls=rolls;};
     const onResolved=(counts,rolls)=>{
-        checkReports(plan,rolls);
+        checkReports(plan,rolls,corrections);
         if(rolls.some(r=>!r.skipped))verified={counts,rolls};
     };
     try {
-        const outcome=settle(plan,{state,scope,readOnly:owned,limit,pools:turn,...source,onChecks,onResolved});
+        const outcome=settle(plan,{state,scope,boundary:frame.boundary,readOnly:owned,limit,pools:turn,...source,onChecks,onResolved});
+        outcome.notes.push(...corrections);
+        for(const rule of frame.boundary?.cases??[]){
+            if(rule.hold && !outcome.rolls.some(r=>r.blocked===rule.reason))outcome.notes.push('本机暂缓 · '+rule.reason);
+            if(rule.kind==='opposed' && !outcome.rolls.some(r=>r.social && r.other===playerName(rule.other,state.player)))
+                outcome.notes.push('未完成双方对抗，尚未确认'+rule.other+'让步。');
+        }
         const excluded=outcome.rolls.filter(r=>r.outOfScope).length;
         if(excluded && excluded===outcome.rolls.length) outcome.notes.push(excluded+' 项均属于未启用的栏目或规则，未用骰。');
         if(!outcome.rolls.length) {

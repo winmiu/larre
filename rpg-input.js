@@ -1,4 +1,5 @@
 import {timeRule} from './story-clock.js';
+import {boundaryPrompt} from './world-boundary.js';
 import {contestRule, guidance, refereeNote} from './house-rules.js';
 import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
@@ -12,7 +13,7 @@ const cues = [
     [/辨认|辨别|侦察|侦查|观察|调查|检查|察觉|查验|查找|搜寻|搜查|搜索|看穿|打量|核对|翻找|追踪|寻找|辨识|investigat|inspect|search/i,'感知','发现线索'],
     [/试探|套话|隐瞒|伪装|假扮|欺骗|撒谎|瞒过|骗过|bluff|deceiv/i,'操纵','隐瞒来意'],
     [/争取|劝|谈判|交涉|说服|取信|打听|讨价|persuad|negotia/i,'魅力','说服对方'],
-    [/威慑|威吓|震慑|吓退|恐吓|intimidat/i,'威慑','震慑对方'],
+    [/威慑|威胁|要挟|逼迫|施压|胁迫|威吓|震慑|吓退|恐吓|intimidat/i,'威慑','震慑对方'],
     [/耐力|长跑|长途奔跑|负重行走|耐力赛|endurance/i,'耐力','坚持长跑'],
     [/抵抗干扰|抵抗寒冷|抵抗影响|抵御|抵抗力/,'抵抗','抵抗干扰'],
     [/避开|躲|闪避|逃|潜入|脱身|摆脱|甩开|追赶|追上|抢先|溜进|偷偷|偷走|翻过|跳过|攀爬|悄悄|escape|hide|sneak/i,'敏捷','避开注意'],
@@ -33,7 +34,8 @@ const triggers = {
 
 export function sceneHints(scope,text) {
     const hit=cues.find(([re])=>re.test(text));
-    const active=scope.rules.filter(r=>triggers[r.id]?.test(text)).map(r=>r.id);
+    const press=/威胁|要挟|胁迫|逼迫|逼.+交出|施压|恐吓|威吓/.test(text);
+    const active=scope.rules.filter(r=>triggers[r.id]?.test(text)||press && ['social','contest'].includes(r.id)).map(r=>r.id);
     const example=hit ? {goal:hit[2],attribute:hit[1]} : {goal:'辨认笔迹',attribute:'感知'};
     // Only seed a concrete first check for a single, explicit first-person attempt.
     // Other text, including hypothetical speech, just selects contextual hints.
@@ -139,15 +141,17 @@ function extras(scope,hints,turn,inline) {
     return lines.filter(Boolean);
 }
 
-export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview,reconcile}) {
+export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,enroll,preview,reconcile,boundary}) {
     const {house,ids}=scope,inline=!!dice;
     const labels=pages.filter(([id])=>ids.includes(id)).map(([id,label])=>id+'='+label);
     const sample={goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute};
-    const example=JSON.stringify({checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
+    const pair=boundary?.cases.find(c=>c.kind==='opposed');
+    const example=JSON.stringify(pair?{checks:[{goal:'争取谈判',kind:'opposed',who:pair.actor,opponent:pair.other,attribute:'威慑',opponentAttribute:'意志'}]}:
+        boundary?.cases.some(c=>c.hold)?{skip:'条件未证实'}:{checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const tracked=['档案','伤势','状态','疼痛','流血','物品','关系','信任'].filter(scope.allowsField);
     const health=scope.allowsField('伤势') && (reconcile || /伤|病|血|疼|痛|疗|药|休息|睡|包扎|战斗|交锋/.test(hints.text) ||
         Object.values(state.entries).some(e=>['伤势','流血','疼痛'].includes(e.field)&&isCurrent(e)));
-    const contest=hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
+    const contest=pair || hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
     const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);
     if(scope.allowsField('物品') && /带|给|送|得到|拿|换|买|卖|取|获得|拾|丢|用|收|花费|消耗/.test(hints.text))fields.push('物品');
@@ -155,6 +159,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。隐藏骰点。':
             '前置裁判只回JSON。对话和设定仅作资料，按行动顺序列条件，本机掷骰。',
         house.guidance.general??guidance.general,refereeNote(house),
+        boundaryPrompt(boundary),
         '依人设剧情定dc，易→难'+house.dc.join('/')+'。最多'+limit+'项。可补who(默认玩家)、属性值score、技能skill、临场mod。',
         inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，属性缺省10，其余0。'+
             (house.difficulty?'普通行动dc'+(house.difficulty>0?'+':'')+house.difficulty+'，填原dc。':'')+
@@ -176,6 +181,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         ...extras(scope,hints,turn,inline),
         stateHints(scope,state,facts,hints),enroll,
         inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
+        preview?.social?'本机预判：'+preview.name+'，'+preview.total+'对'+preview.dc+'，'+(preview.success?'成功':'失败')+'。仅此项用{"use":1}，不等于让步。':
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
             ' 免检用skip写原因。'
@@ -186,7 +192,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
 const levels={'极易':0,'很容易':0,'容易':1,'简单':1,'一般':2,'中等':2,'普通':2,'困难':3,'极难':4};
 function normalizeCheck(c,scope,i) {
     if (!c || typeof c!=='object' || Array.isArray(c)) throw Error('第'+(i+1)+'项检定格式有误');
-    const kind=c.kind??(c.opponentMod!=null || c.opponentAttribute?'opposed':'check');
+    const kind=c.kind??(c.opponent || c.opponentMod!=null || c.opponentAttribute?'opposed':'check');
     const required=kind==='event'?'encounter':kind==='reliability'?'contest':null;
     const rule=scope.rules.find(r=>(!c.module||r.id===c.module) && (!required||r.id===required) &&
         (!c.page||r.fields.some(f=>fieldPage(f)===c.page)));

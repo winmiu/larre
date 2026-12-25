@@ -1,4 +1,5 @@
 import {houseRules, refereeNote} from './house-rules.js';
+import {classicBoundary,checkBoundary} from './world-boundary.js';
 import { auditText, briefVerdict, checkInstructions, checkVerdict, floorDice, quoted, RecordIssue } from './scene-check.js';
 
 const floorOutcomeRule = '逐项目标成功须达成，失败不得变相达成，同楼不得抵消；续写沿用，挽回等下条玩家消息。篇幅、文风、格式与其余剧情依主预设，正文隐藏检定。';
@@ -128,7 +129,7 @@ function conditionRow(fields,kind) {
     return [kind,...fields.slice(2,size),fields[size]??'*',fields[1]];
 }
 
-export function inspectVerdict(turn, record, local = false, floor = false) {
+export function inspectVerdict(turn, record, local = false, floor = false, boundary) {
     const dice = floorDice(turn), summaries = [], notes = [], seen = new Set(), planned = [];
     let cursor = 0, where = '', extrasSkipped = false;
     try {
@@ -168,6 +169,21 @@ export function inspectVerdict(turn, record, local = false, floor = false) {
                 if (fields.length === count) {
                     fields[count-1] = fields[count-1].replace(/[。.!！]+$/u,'').trim();
                     if (fields[count-1]) validFact(fields[count-1]);
+                }
+                if(boundary && fields.length===count){
+                    const goal=fields[count-1];
+                    const blocked=classicBoundary(boundary,goal,kind);
+                    if(blocked){
+                        summaries.push('暂缓判定 · '+blocked+'。');
+                        notes.push('本机暂缓 · '+blocked+'，不耗骰。');
+                        if(local)planned.push(null);
+                        continue;
+                    }
+                    const contest=checkBoundary(boundary,goal);
+                    if(contest?.kind==='opposed'){
+                        fields[count-1]=contest.actor+'向'+contest.other+'施压争取谈判';
+                        notes.push('仅判能否争取谈判，不同时裁定让步或效忠。');
+                    }
                 }
                 const summary = checkVerdict(fields,dice[cursor],local || !!compact,cursor+1,turn.houseRules);
                 cursor++;
@@ -264,10 +280,10 @@ function replyReceipt(body, reasoning) {
     return receipt;
 }
 
-export function inspectReply(turn, message, item, type) {
+export function inspectReply(turn, message, item, type, boundary) {
     if (!(item?.body ?? message.mes)?.trim()) return {verdict:null,problem:'回复没有正文，本楼未锁定。',notes:[]};
     if (/<!--\s*LR(?:-|[a-f0-9]{16})/.test(item?.body)) return {verdict:null,notes:[],problem:'本次回复含多条裁定记录，本楼未锁定。'};
-    const primary = item && inspectVerdict(turn,item.record,false,true);
+    const primary = item && inspectVerdict(turn,item.record,false,true,boundary);
     const marker = '<!--LR-' + turn.token;
     if (!item && message.mes.includes(marker)) return {verdict:null,problem:'本楼隐藏记录的分隔或结束标记不完整。',notes:[]};
     if (!item && /<!--\s*LR-/i.test(message.mes)) return {verdict:null,problem:'回复只含其他楼层或其他骰组的隐藏标记。',notes:[]};
@@ -281,7 +297,7 @@ export function inspectReply(turn, message, item, type) {
         return {verdict:null,notes:[],problem:'未附本楼隐藏记录。'+receipt.problem};
     }
     if (receipt) {
-        const reviewed = inspectVerdict(turn,receipt.row + '；事/人略过');
+        const reviewed = inspectVerdict(turn,receipt.row + '；事/人略过',false,false,boundary);
         if (primary?.verdict) {
             // Only use a matching named receipt from this very reply to improve an ordinal label.
             if (reviewed.verdict && primary.verdict.length===1 &&

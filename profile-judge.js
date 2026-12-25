@@ -1,6 +1,7 @@
 import { inspectVerdict, judgePrompt } from './story-turn.js';
 import { customJudge, mainJudge, judgeText, JudgeConfigError, JUDGE_TOKEN_LIMIT } from './judge-api.js';
 import { floorDice } from './scene-check.js';
+import {boundaryFor,boundaryPrompt} from './world-boundary.js';
 
 export function supportedProfiles(ctx) {
     try { return (ctx.ConnectionManagerRequestService?.getSupportedProfiles() ?? []).filter(p => p.mode === 'cc'); }
@@ -35,7 +36,7 @@ export async function requestJudgeText(ctx, cfg, messages, signal, maxTokens) {
     return judgeText(typeof result === 'string' ? result : result?.content).trim().replace(/^(?:<think\b[^>]*>[\s\S]*?<\/think>\s*)+/i, '').trim();
 }
 
-export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log) {
+export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log, boundary) {
     const c = ctx.getCharacterCardFields?.() ?? {};
     const data = ctx.characters?.[ctx.characterId]?.data ?? {};
     const fields = [['玩家',c.persona],['角色',c.description || data.description],['性格',c.personality || data.personality],['场景',c.scenario || data.scenario]];
@@ -46,12 +47,13 @@ export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log) {
         const limit = i === recent.length - 1 ? 1400 : i === recent.length - 2 ? 640 : 240;
         return excerpt(m.name || (m.is_user ? '玩家' : '角色'),40) + '：' + excerpt(m.mes,limit);
     });
-    const messages = [{role:'system', content:judgePrompt(turn, omittedNotes)}, {role:'user', content:[...card, ...history].join('\n')}];
+    boundary??=boundaryFor(ctx,lastUser);
+    const messages = [{role:'system', content:[judgePrompt(turn, omittedNotes),boundaryPrompt(boundary,true)].filter(Boolean).join('\n')}, {role:'user', content:[...card, ...history].join('\n')}];
     const maxTokens = Math.max(JUDGE_TOKEN_LIMIT, 256 + 64 * floorDice(turn).length);
     const record = await requestJudgeText(ctx,cfg,messages,signal,maxTokens);
     if (!record || /^<think\b/i.test(record)) throw new JudgeConfigError('接口已返回，但没有最终裁定文本');
     const fence = /^`{3}[^\r\n`]*\r?\n([\s\S]*?)\r?\n`{3}$/.exec(record);
-    const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true,true);
+    const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true,true,boundary);
     for (const note of review.notes) log?.(note);
     if (!review.verdict) {
         for (const line of review.checked ?? []) log?.('此项已核对，整楼尚未锁定：' + line);

@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs tests/scene.test.mjs"
+    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs tests/scene.test.mjs tests/boundary-facts.test.mjs tests/boundary-integration.test.mjs tests/boundary.test.mjs"
   }
 }
