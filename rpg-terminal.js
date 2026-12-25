@@ -1,6 +1,6 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
 import {rememberCast} from './cast.js';
-import {rememberBoundaries} from './world-boundary.js';
+import {rememberRpgScene} from './rpg-scene.js';
 import {bindPersonality} from './personality.js';
 import {snapshotFor,visibleState} from './scene-data.js';
 import { guide } from './rpg-guide.js';
@@ -114,7 +114,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     const personality=node('section');
     personality.id='lr-personality';personality.hidden=true;
     personality.setAttribute('aria-label','人物性格');home.append(personality);
-    const renderPersonality=bindPersonality(root,getContext);
+    const renderPersonality=bindPersonality(root,getContext,()=>getProfile?.()?.rpgMode==='plus');
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
     let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0, loadedCard;
     function filterRows() {
@@ -247,7 +247,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             const current=getContext();
             if(current?.characters?.[current.characterId]!==card){stale=true;return;}
             if(result.cast)rememberCast(ctx,result.cast);
-            if(result.boundaries)rememberBoundaries(ctx,result.boundaries);
+            if(result.boundaries)rememberRpgScene(ctx,result.boundaries);
             tables = result.tables; partial = result.partial;
         } catch { if (serial === revision) partial = true; }
         finally { if (serial === revision) { pending = false; render(); } }

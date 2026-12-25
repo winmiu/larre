@@ -1,10 +1,12 @@
 import {allowedDice, enabledRules, levelInfo, skillRank} from './rpg-rules.js';
-import {opposedCheck,effectBoundary} from './world-boundary.js';
+import {opposedCheck} from './world-boundary.js';
+import {limitedGoal,concession,limits} from './rpg-scene.js';
+import {guardTerms} from './rpg-terms.js';
 import {stringHash} from './reply-audit.js';
 import {poolVerdict} from './story-turn.js';
 import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
-import {activeBleeding,conditionText,severity,woundStep} from './condition.js';
+import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep} from './condition.js';
 import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
@@ -46,6 +48,7 @@ export function currentState(chat, end=chat.length, history) {
    continue;
   }
   for(const change of receipt.changes){
+   if(!cleanLedgerRow(change))continue;
    let row=change;
    if(change.field==='伤势' && severity(change.value)!=null && change.since==null)
     row={...change,value:severity(change.value),since:state.seconds+receipt.seconds};
@@ -64,7 +67,7 @@ export function currentState(chat, end=chat.length, history) {
    else if(priorClock!=null && priorClock+receipt.seconds>=86400)state.date='';
   }
   state.head=receipt.id;
-  if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
+  if(history) history.push([i+1,state.seconds,receipt.summary || receipt.changes.filter(cleanLedgerRow).map(c=>c.name+' · '+c.value).join('；') || '日常叙事']);
  }
  return state;
 }
@@ -166,12 +169,17 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   const name=word(c.goal,100), basis=word(c.basis,160);
   if(!condition(c.when,rolls,at+' when')){rolls.push({name,skipped:true});continue;}
   const gate=opposedCheck(boundary,c);
+  const pair=gate.contest?.negotiation?gate.contest:null;
+  if(pair && rolls.some(r=>r.negotiation && [r.who,r.other].includes(actor(pair.actor)) && [r.who,r.other].includes(actor(pair.other))))
+   gate.blocked='同一双方本楼已判，不重复索取让步';
   if(gate.blocked){
    rolls.push({name,who:actor(c.who),skipped:true,blocked:gate.blocked});
    notes.push('本机暂缓 · '+gate.blocked+'，不耗骰。');
    continue;
   }
   c=gate.check;
+  const left=pair && boundary.leverage?.(pair.actor),right=pair && boundary.leverage?.(pair.other);
+  if(pair)c={...c,score:left?.charm??10,mod:left?.mod??0,opponentMod:right?.mod??0};
   const who=actor(c.who);
   const kind=c.kind??'check';
   if(!['check','save','opposed','event','table','reliability'].includes(kind)) throw Error('未知检定');
@@ -206,16 +214,16 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    if(kind==='opposed') {
     const other=typeof c.opponent==='string' && c.opponent.trim()?actor(c.opponent):'';
     const opposedAttr=c.opponentAttribute?word(c.opponentAttribute):attrName;
-    const score=other?attribute(state,other,opposedAttr,null):null;
+    const score=other?attribute(state,other,opposedAttr,right?.will??null):null;
     const face=takeDie(20);
     if(score!=null) {
      const opposingSkill=c.opponentSkill?word(c.opponentSkill):'';
      const bonus=opposingSkill?Math.max(before(other,'技能',opposingSkill)?.value??0,skillRank(before(other,'技能经验',opposingSkill)?.value??0)):0;
-     dc=face+Math.floor((score-10)/2)+bonus;
+     dc=face+Math.floor((score-10)/2)+bonus+(right?.mod??0);
      opposing='对手 '+other+' d20='+face+' · '+opposedAttr+score+(opposingSkill?' · '+opposingSkill+' +'+bonus:'');
     }else{
      dc=face+whole(c.opponentMod,-20,40,at+' 对手修正 opponentMod',0);
-     if(gate.contest)opposing='对手 '+other+' d20='+face+' · 缺少属性，不加值';
+     if(gate.contest)opposing='对手 '+other+' d20='+face+(right?.mod?' · 无属性加值':' · 缺少属性，不加值');
     }
    }else dc=whole(difficulty,1,80,at+' 难度 dc');
    if (kind==='check') dc=bounded(dc+(scope?.house?.difficulty ?? 0),1,80);
@@ -227,8 +235,9 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    roll.social=true;roll.other=actor(c.opponent);
    if(gate.contest.negotiation){
     roll.negotiation=true;
-    roll.name=who+'与'+roll.other+'谈判争取对方接受条件';
-    notes.push('只判双方是否谈妥，未获授权不能替第三方承诺或执行。');
+    roll.name=limitedGoal({actor:who,other:roll.other});
+    roll.concession=concession(roll);
+    notes.push(roll.concession+'。'+limits+'。');
    }else{
     roll.name=who+'向'+roll.other+'施压争取谈判';
     notes.push('双方独立掷骰，仅判能否争取谈判；不自动取得资产、权限或效忠。');
@@ -237,7 +246,8 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   if(abilityCheck && (attrName || skill || mod || opposing)) {
    const signed=n=>n<0?String(n):'+'+n;
    roll.applied=[attrName && attrName+attr+'（'+signed(Math.floor((attr-10)/2))+'）',
-    skill && skill+' '+signed(prof),mod?'临场 '+signed(mod):'',opposing].filter(Boolean).join(' · ');
+    skill && skill+' '+signed(prof),mod?'临场 '+signed(mod):'',left?.reasons.join('/'),opposing,
+    right?.mod?'临场 '+signed(right.mod):'',right?.reasons.join('/')].filter(Boolean).join(' · ');
   }
   if(abilityCheck && state.tracked && who===state.player && scope?.autoGrowth!==false) {
    const xpRow=Object.values(state.entries).find(e=>e.who===who && e.field==='经验');
@@ -250,13 +260,18 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
  if(rolls.length)onChecks?.(rollCounts(rolls,used),rolls.slice());
  onResolved?.(rollCounts(rolls,used),rolls.slice());
  if(badTime)throw Error('经过时间 seconds 应在 0～31536000 秒之间');
- for(const [index,e] of plan.effects.entries()){
+ const checkTerms=guardTerms(boundary,rolls);
+ for(const [index,raw] of plan.effects.entries()){
   const at='第'+(index+1)+'条账本变更';
+  const e=normalizeEffect(raw);
   if(!e || typeof e!=='object')throw Error(at+' 格式有误');
+  if(!cleanLedgerRow(e) || ((e.value==null || (typeof e.value==='string' && !e.value.trim())) &&
+      !(e.field==='伤势' && e.treated===true && e.value==null))){
+   notes.push(at+'已跳过 · 操作词错位或缺少实际值');
+   continue;
+  }
   if(scope && !scope.allowsChange(e.field))continue;
   if(!condition(e.when,rolls,at+' when'))continue;
-  const denied=effectBoundary(boundary,e,rolls);
-  if(denied){notes.push('未记入 · '+denied);continue;}
   if(e.fromSearch===true && (!canLoot || !condition(search?.when,rolls)))continue;
   const who=actor(e.who), field=word(e.field,16), reason=word(e.reason,120);
   let name=word(e.name);
@@ -264,6 +279,8 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    name=Object.values(state.entries).find(r=>r.who===who && r.field===field)?.name??'经验';
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name,who)){notes.push(name+'由原卡记录');continue;}
+  const denied=checkTerms({...e,who});
+  if(denied){notes.push('未记入 · '+denied);continue;}
   let value;
   const prior=before(who,field,name);
   const textSet=e.op==='set' && ['档案','状态','伤势','流血','疼痛','同伴','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
@@ -432,7 +449,7 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
 }
 export function describeTurn(r) {
  const rows=r.rolls.filter(q=>!q.blocked).map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
- const lines=[...rows,...r.changes.map(c=>c.who+' · '+c.field+' / '+c.name+' = '+conditionText(c)+'（'+c.reason+'）'),...r.notes];
+ const lines=[...rows,...r.changes.filter(cleanLedgerRow).map(c=>c.who+' · '+c.field+' / '+c.name+' = '+conditionText(c)+'（'+c.reason+'）'),...r.notes];
  if(!rows.length && r.seconds) lines.push('剧情经过 '+r.seconds+' 秒。');
  return lines.join('\n') || '本楼没有检定记录。';
 }

@@ -3,6 +3,9 @@ import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
 import {floorExpression,settleTrait} from './expression.js';
+import {rpgExpression,settleRpgTrait} from './rpg-traits.js';
+import {rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
+import {reviewBargain} from './rpg-terms.js';
 import {boundaryFor,boundaryPrompt,unverified,withNegotiation} from './world-boundary.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
@@ -476,7 +479,8 @@ function receiveVerdict(id, type) {
     const {owner} = currentFloor(ctx, initSettings(), pending.key);
     if (owner[FLOOR_FIELD] !== pending.turn) return;
     const foreignRecord = /<!--LR-[a-f0-9]{16}\s/.test(msg.mes) && !msg.mes.includes('<!--LR-'+pending.turn.token) && !readRecord(msg.mes,pending.turn.token);
-    if (!foreignRecord && settleTrait(msg,pending)) ctx.updateMessageBlock?.(id,msg);
+    const settleBehavior=pending.report.mode==='plus'?settleRpgTrait:settleTrait;
+    if (!foreignRecord && settleBehavior(msg,pending)) ctx.updateMessageBlock?.(id,msg);
     if(!foreignRecord)for(const claim of unverified(pending.boundary,msg.mes))
         pending.log('正文待核 · '+claim.reason+'。保留原文，不据此授予权限或知识。','notice');
     if (pending.inline) { receiveInline(ctx,msg,id,pending); return; }
@@ -503,6 +507,8 @@ function receiveVerdict(id, type) {
             pending.report.counts=pending.campaign.counts;
             pending.log(describeTurn(pending.campaign));
         }
+        const warning=reviewBargain(pending.campaign.rolls,msg.mes);
+        if(warning)pending.log('正文待核 · '+warning+'。','notice');
         if (attachReceipt(msg,{...pending.campaign,...fields})) {
             finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report,pending.personality);
@@ -676,14 +682,15 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         }
         const index=playerIndex(ctx);
         const facts=cardMeters(ctx,index);
-        const hint=floorExpression(ctx,turn,facts,index);
+        const bounds=inline?.boundary??boundary??(plus?rpgScene(ctx,index):boundaryFor(ctx,index));
+        const hint=plus?rpgExpression(ctx,turn,facts,index,bounds,rand01):floorExpression(ctx,turn,facts,index);
         log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
-        const bounds=inline?.boundary??boundary??boundaryFor(ctx,index);
-        const rule=boundaryPrompt(bounds,!plus);
+        const rule=plus?rpgBoundaryPrompt(bounds):boundaryPrompt(bounds,true);
         if(rule)log(rule);
         const forecast=judged?classicForecast(turn,bounds):null;
-        const prompt=[!inline && !campaign && !turn.verdict && rule,hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
+        const prompt=[!inline && !campaign && !turn.verdict && rule,campaign && bounds.principle && '【原设】'+bounds.principle,
+            hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
@@ -720,7 +727,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             if(stats)log('本楼判定已带入 · '+stats);
             if(inline.preview?.negotiation){
                 const r=inline.preview;
-                log('首项谈判预判 · '+r.who+' '+r.total+' 对 '+r.other+' '+r.dc+'，'+(r.success?'接受条件':'未谈妥')+'。仅谈判实际发生且为首项时沿用，不含第三方执行。');
+                log('首项谈判预判 · '+r.who+' '+r.total+' 对 '+r.other+' '+r.dc+'，'+concession(r)+'。仅谈判实际发生且为首项时沿用，不含第三方执行。');
             }else if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
             return;
         }

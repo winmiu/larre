@@ -1,5 +1,5 @@
 import {collectCast} from './cast.js';
-import {collectBoundaryFacts} from './boundary-facts.js';
+import {collectRpgEvidence} from './rpg-scene.js';
 import {snapshotFor,canonical} from './scene-data.js';
 // The keys and table names are the interchange format used by the reference card.
 export const pages = [
@@ -131,7 +131,7 @@ export async function currentTables(ctx,selected) {
     const cast=new Map(),boundaries=new Map();
     for (const card of cards){
         collectCast(card.data?.character_book?.entries,cast);
-        collectBoundaryFacts(card.data?.character_book?.entries,boundaries);
+        collectRpgEvidence(card.data?.character_book?.entries,boundaries);
         collectTables(card.data?.character_book?.entries,output,selected);
     }
     const helper = globalThis.TavernHelper;
@@ -150,7 +150,7 @@ export async function currentTables(ctx,selected) {
             if (!book && helper?.getWorldbook) book = await helper.getWorldbook(name);
             if (!book) { partial = true; continue; }
             collectCast(book.entries && typeof book.entries !== 'function' ? book.entries : book,cast);
-            collectBoundaryFacts(book.entries && typeof book.entries !== 'function' ? book.entries : book,boundaries);
+            collectRpgEvidence(book.entries && typeof book.entries !== 'function' ? book.entries : book,boundaries);
             collectTables(book.entries && typeof book.entries !== 'function' ? book.entries : book,output,selected);
         } catch { partial = true; }
     }

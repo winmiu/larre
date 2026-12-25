@@ -92,7 +92,7 @@ export function personalityList(ctx){
     return [...people.values()];
 }
 
-export function bindPersonality(root,context){
+export function bindPersonality(root,context,larre=()=>false){
     const panel=root.querySelector('#lr-personality');
     const el=(tag,text,cls)=>{
         const node=document.createElement(tag);node.textContent=text;
@@ -124,7 +124,7 @@ export function bindPersonality(root,context){
         const ctx=context(),rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','行为选择概率'),el('small','有新选择才判。优先读世界书，结合人物经历和情境调整。'));
+            box.append(el('strong','行为选择概率'),el('small',larre()?'先定阈值再掷骰。优先读明示概率，缺省时按原设、情境与近期行为估算。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';
@@ -142,15 +142,23 @@ export function bindPersonality(root,context){
             body.append(box);
         }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
         const player=ctx.chat?.findLast(m=>m.is_user);
-        const decision=player?.extra?.larreDiceFloorV2?.traitDecision;
+        const floor=player?.extra?.larreDiceFloorV2;
+        const decision=larre()?floor?.rpgTrait??floor?.traitDecision:floor?.traitDecision;
         const status=decision?.status || (decision?.result?.options?'等待正文确认互动对象':'');
         if(status)body.append(el('p','本楼 · '+status,'lr-help'));
         if(!latest){
             body.append(el('p','尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
             return;
         }
-        const label=r=>r.check?[checkText(r.check),r.cue,r.quote?'正文摘录「'+r.quote+'」':r.check.trait && r.check.hit?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n'):r.cue || r.reason || '沿用原设';
-        const ongoing=rows.findLast(r=>Object.hasOwn(r,'intent'))?.intent;
+        const label=r=>{
+            if(!r.check)return r.cue || r.reason || '沿用原设';
+            const local=larre() && r.rpgEvidence;
+            const missing=r.check.trait && (local?!r.check.skip:r.check.hit);
+            return [checkText(r.check),local && !r.check.skip && r.check.basis,r.cue,
+                r.quote?'正文摘录「'+r.quote+'」':missing?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n');
+        };
+        const last=rows.findLast(r=>Object.hasOwn(r,'intent'));
+        const ongoing=larre() && last?.rpgEvidence && !last.quote?'':last?.intent;
         if(ongoing)block('当前决定',ongoing);
         block('最近记录 · #'+latest.floor,label(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);

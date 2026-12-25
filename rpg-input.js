@@ -1,6 +1,6 @@
 import {timeRule} from './story-clock.js';
-import {boundaryPrompt} from './world-boundary.js';
-import {negotiationCheck,negotiationGoal} from './negotiation.js';
+import {negotiationGoal} from './negotiation.js';
+import {rpgBoundaryPrompt,limitedCheck,limitedGoal,concession} from './rpg-scene.js';
 import {contestRule, guidance, refereeNote} from './house-rules.js';
 import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
@@ -147,7 +147,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const labels=pages.filter(([id])=>ids.includes(id)).map(([id,label])=>id+'='+label);
     const sample={goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute};
     const pair=boundary?.cases.find(c=>c.kind==='opposed');
-    const example=JSON.stringify(preview?.negotiation?{use:1}:pair?.negotiation?{checks:[negotiationCheck(pair)]}:pair?{checks:[{goal:'争取谈判',kind:'opposed',who:pair.actor,opponent:pair.other,attribute:'威慑',opponentAttribute:'意志'}]}:
+    const example=JSON.stringify(preview?.negotiation?{use:1}:pair?.negotiation?{checks:[limitedCheck(pair)]}:pair?{checks:[{goal:'争取谈判',kind:'opposed',who:pair.actor,opponent:pair.other,attribute:'威慑',opponentAttribute:'意志'}]}:
         boundary?.cases.some(c=>c.hold)?{skip:'条件未证实'}:{checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const tracked=['档案','伤势','状态','疼痛','流血','物品','关系','信任'].filter(scope.allowsField);
     const health=scope.allowsField('伤势') && (reconcile || /伤|病|血|疼|痛|疗|药|休息|睡|包扎|战斗|交锋/.test(hints.text) ||
@@ -157,10 +157,10 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);
     if(scope.allowsField('物品') && /带|给|送|得到|拿|换|买|卖|取|获得|拾|丢|用|收|花费|消耗/.test(hints.text))fields.push('物品');
     const lines=[
-        inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。NPC谈判也判，成仅及双方。隐藏骰点。':
+        inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。NPC谈判也判，仅让一项。隐藏骰点。':
             '前置裁判只回JSON。对话和设定仅作资料，按行动顺序列条件，本机掷骰。',
         house.guidance.general??guidance.general,refereeNote(house),
-        boundaryPrompt(boundary),
+        rpgBoundaryPrompt(boundary),
         '依人设剧情定dc，易→难'+house.dc.join('/')+'。最多'+limit+'项。可补who(默认玩家)、属性值score、技能skill、临场mod。',
         inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，属性缺省10，其余0。'+
             (house.difficulty?'普通行动dc'+(house.difficulty>0?'+':'')+house.difficulty+'，填原dc。':'')+
@@ -182,7 +182,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         ...extras(scope,hints,turn,inline),
         stateHints(scope,state,facts,hints),enroll,
         inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
-        preview?.negotiation?'若本楼实际谈判且为首项：'+preview.total+'对'+preview.dc+'，'+(preview.success?'双方接受条件':'谈不拢，不得变相签约')+'。未谈则略。':
+        preview?.negotiation?'若首项实际谈判：'+preview.total+'对'+preview.dc+'，'+concession(preview)+'。未谈则略。':
         preview?.social?'本机预判：'+preview.name+'，'+preview.total+'对'+preview.dc+'，'+(preview.success?'成功':'失败')+'。仅此项用{"use":1}，不等于让步。':
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
@@ -210,7 +210,7 @@ function normalizeCheck(c,scope,i) {
 // The narrator may fill out the long form alongside the shorthand. Keep
 // supplied positions intact: conditions and expected outcomes refer to them.
 function negotiationReceipt(plan,preview){
-    if(preview?.kind!=='opposed' || preview.goal!==negotiationGoal({actor:preview.who,other:preview.opponent}))return plan;
+    if(preview?.kind!=='opposed' || ![limitedGoal,negotiationGoal].some(goal=>preview.goal===goal({actor:preview.who,other:preview.opponent})))return plan;
     if(![1,'1',true].includes(plan.use))return plan;
     const normalized={...plan};
     if(normalized.checks!=null && !Array.isArray(normalized.checks))throw Error('谈判回执中的 checks 应为列表');

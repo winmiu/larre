@@ -1,6 +1,8 @@
 import {cardMeters,visibleState} from './scene-data.js';
-import {boundaryFor,opposedCheck,effectBoundary} from './world-boundary.js';
-import {negotiationCheck,withNegotiation} from './negotiation.js';
+import {opposedCheck} from './world-boundary.js';
+import {rpgScene,limitedCheck,concession,limits} from './rpg-scene.js';
+import {guardTerms,reviewBargain} from './rpg-terms.js';
+import {withNegotiation} from './negotiation.js';
 import {campaignInstructions, diceNeeded, readPlan, sceneHints, resolveNames} from './rpg-input.js';
 import {campaignScope} from './rpg-scope.js';
 import {floorDice} from './scene-check.js';
@@ -65,7 +67,7 @@ function frameFor(ctx,turn,profile) {
     const state=scope.state(visibleState(ctx,characterState(ctx,profile,stateBefore(ctx)),index));
     const message=String(ctx.chat[index]?.mes??''), text=stringHash(message);
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
-    const boundary=boundaryFor(ctx,index,state.player);
+    const boundary=rpgScene(ctx,index,state.player);
     const hints=sceneHints(scope,message);
     if(boundary.cases.length)hints.lead='';
     return {state,scope,text,index,dossier,boundary,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints};
@@ -89,7 +91,7 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
     // Reserve a conditional result for the narrator. Never spend a die or
     // establish a deal just because an earlier status panel announced a visit.
     if(pending && !receipt.ledgerIssue && !receipt.rolls.length && frame.scope.rules.length){
-        const trial=readPlan({checks:[negotiationCheck(pending)]},frame.scope);
+        const trial=readPlan({checks:[limitedCheck(pending)]},frame.scope);
         const roll=settle(trial,{...frame,random}).rolls[0];
         if(roll?.negotiation)receipt.conditional={...roll,context:pending.context};
     }
@@ -112,9 +114,10 @@ export function confirmCampaign(c,scene,body){
     if(!match)return next;
     next.rolls=[roll];
     next.notes=c.notes.filter(n=>!n.startsWith('免检'));
-    next.notes.push('正文已发生谈判，启用本楼预留对抗，仅判双方意向。');
+    next.notes.push('正文已发生谈判，启用本楼预留对抗。'+concession(roll)+'。'+limits+'。');
     for(const h of actual.cases)if(h.kind==='thirdParty')next.notes.push('本机暂缓 · '+h.reason);
-    next.changes=c.changes.filter(e=>!effectBoundary(actual,e,next.rolls));
+    const checkTerms=guardTerms(actual,next.rolls);
+    next.changes=c.changes.filter(e=>!checkTerms(e));
     const key=roll.success?'success':'failure';
     next.counts={...c.counts,[key]:c.counts[key]+1,used:{...c.counts.used,20:(c.counts.used[20]??0)+2}};
     next.id=stringHash(JSON.stringify([c.id,roll,next.changes]));
@@ -149,7 +152,7 @@ export function prepareInline(ctx,turn,profile,random) {
     let preview,proposal;
     const single=frame.boundary.cases.find(c=>c.negotiation) || (frame.boundary.cases.length===1 && frame.boundary.cases[0]);
     if(single?.kind==='opposed' && !enrollment && scope.rules.length && (single.negotiation || !/如果|假如|可能|是否|别|不要|阻止|听说|打算|说过|然后|接着|或者|转述/.test(hints.text))){
-        const check=single.negotiation?negotiationCheck(single):{who:single.actor,opponent:single.other,kind:'opposed',goal:'争取谈判',attribute:'威慑',opponentAttribute:'意志'};
+        const check=single.negotiation?limitedCheck(single):{who:single.actor,opponent:single.other,kind:'opposed',goal:'争取谈判',attribute:'威慑',opponentAttribute:'意志'};
         const plan=readPlan({checks:[check]},scope);
         let pos=0;
         const roll=settle(plan,{state,scope,limit,boundary:frame.boundary,rollDie:()=>dice[20][pos++]}).rolls[0];
@@ -207,7 +210,7 @@ function resolve(turn,frame,plan,source,keepChecks) {
     const pair=frame.boundary?.cases.find(c=>c.negotiation && !c.pending);
     if(pair && scope.rules.length && !plan.checks.some(c=>scope.allowsCheck(c) && opposedCheck(frame.boundary,c).contest?.negotiation)){
         if(plan.checks.length<limit){
-            const extra=readPlan({checks:[negotiationCheck(pair)]},scope).checks[0];
+            const extra=readPlan({checks:[limitedCheck(pair)]},scope).checks[0];
             if(Array.isArray(plan.expected) && plan.expected.length===plan.checks.length)plan.expected=[...plan.expected,undefined];
             plan.checks.push(extra);
             plan.skip=undefined;
@@ -271,14 +274,20 @@ export function settleInline(turn,frame,record,keepChecks=false,body) {
         offsets.set(sides,i+1);
         return face;
     };
-    return resolve(turn,frame,plan,{rollDie},keepChecks);
+    const receipt=resolve(turn,frame,plan,{rollDie},keepChecks);
+    const warning=reviewBargain(receipt.rolls,body);
+    if(warning)receipt.notes.push('正文待核 · '+warning+'。');
+    return receipt;
 }
 
 export function narration(c) {
     const clock=c.seconds && c.rolls.length?'经过 '+c.seconds+' 秒。':'';
     const roll=c.conditional;
-    const visible=c.ledgerIssue?{...c,notes:[]}:roll?{...c,notes:c.notes.filter(n=>!n.startsWith('免检'))}:c;
-    const cue=roll?'若本楼实际写到'+roll.name+'，'+roll.total+'对'+roll.dc+'，'+(roll.success?'条件谈妥':'谈判失败、不得变相签约')+'，'+(roll.context||'不替第三方授权或执行')+'。未发生则略。':'';
-    const ongoing=c.ongoing?'仍持续：'+c.ongoing+'。\n':'';
+    const visible={...c,notes:c.ledgerIssue?[]:roll?c.notes.filter(n=>!n.startsWith('免检')):c.notes.filter(n=>!n.startsWith('正文待核'))};
+    const bargain=c.rolls.find(r=>r.negotiation);
+    if(bargain && !visible.notes.some(n=>n.includes(limits)))visible.notes=[...visible.notes,concession(bargain)+'。'+limits+'。'];
+    const cue=roll?'若本楼实际写到'+roll.name+'，'+roll.total+'对'+roll.dc+'，'+concession(roll)+'。'+limits+(roll.context?'。'+roll.context:'')+'。未发生则略。':'';
+    const current=c.ongoing?.split('，').filter(s=>!/(?:^|·)(?:set|add|note)\s*$/i.test(s)).join('，');
+    const ongoing=current?'仍持续：'+current+'。\n':'';
     return '【larre · 本楼已结算】\n'+ongoing+describeTurn(visible)+'\n'+clock+cue+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
 }

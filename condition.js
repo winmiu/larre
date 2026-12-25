@@ -22,8 +22,18 @@ export function conditionText(row){
     return woundLabel(n)+' · '+n+'/100'+(row.treated?' · 已处理':n>50?' · 待处理':'');
 }
 
+function operation(value){
+    return typeof value==='string' && /^(set|note|add)$/i.test(value.trim()) ? value.trim().toLowerCase() : '';
+}
+
+// A saved change already contains the final value. A misplaced verb cannot
+// be recovered from it, and must not overwrite an earlier valid entry.
+export function cleanLedgerRow(row){
+    return !!row && ![row.field,row.name,row.value,row.who,row.when].some(operation);
+}
+
 export function isCurrent(row){
-    return !(row.value===0 && ['物品','仓储','伤势','疼痛','流血'].includes(row.field)) &&
+    return cleanLedgerRow(row) && !(row.value===0 && ['物品','仓储','伤势','疼痛','流血'].includes(row.field)) &&
         !(row.field==='伤势' && severity(row.value)===0) &&
         !(row.field==='流血' && !activeBleeding(row)) &&
         !(row.field==='状态' && ['已解除','解除','已恢复','无'].includes(row.value));
@@ -34,19 +44,37 @@ const aliases={伤口:'伤势',伤情:'伤势',受伤:'伤势',出血:'流血',�
     道具:'物品',物品栏:'物品',背包:'物品',库存:'物品',好感:'关系',好感度:'关系',人际关系:'关系',信任度:'信任',体力:'体能',疲劳度:'疲劳'};
 export function normalizeEffect(raw){
     if(Array.isArray(raw)){
-        const [field,name,value,who,when]=raw;
-        raw={field,name,value,who,when};
+        // Models sometimes insert the object form's verb into a compact
+        // tuple. Keep the relative order of all other columns, including when.
+        const index=raw.findIndex(operation);
+        if(index<0){
+            const [field,name,value,who,when]=raw;
+            raw={field,name,value,who,when};
+        }else{
+            const columns=raw.slice();
+            const op=operation(columns.splice(index,1)[0]);
+            let [field,name,value,who,when]=columns;
+            if(columns.length>5 || columns.some(operation) ||
+                (columns.length===3 && index===2 && value==='玩家'))return {field,name,op};
+            if(typeof who==='number' && columns.length===4){when=who;who=undefined;}
+            raw={field,name,op,value,who,when};
+        }
     }
     if(!raw || typeof raw!=='object')return raw;
+    // Only swap explicitly paired op/value slots. A holder is never evidence
+    // of a missing value, nor may an ambiguous operation set a new owner.
+    if(operation(raw.value) && raw.op!=null && !operation(raw.op))
+        raw={...raw,op:operation(raw.value),value:raw.op};
     const field=Object.hasOwn(aliases,raw.field)?aliases[raw.field]:raw.field;
     let name=raw.name??raw.item??raw.target,who=raw.who??'玩家';
+    if(!cleanLedgerRow({...raw,field,name,who}))return {...raw,field,name,who};
     if(['关系','信任'].includes(field) && (!name || name===field || name===raw.field) && who!=='玩家'){
         name=who;who='玩家';
     }
     if(!name && ['疲劳','体能','压力','流血','饱食','水分','卫生','疼痛','决心'].includes(field))name=field;
     let value=raw.value??raw.delta;
     const signed=typeof value==='string' && /^[+-]\d+$/.test(value.trim());
-    let op=raw.op??(raw.delta!=null || signed?'add':'set');
+    let op=operation(raw.op) || (raw.op??(raw.delta!=null || signed?'add':'set'));
     if(field==='伤势' && severity(value)!=null && op!=='add'){value=severity(value);op='set';}
     if(field==='流血' && ['已止血','止血','无'].includes(value)){value=0;op='set';}
     if(field==='关系' && typeof value==='string' && !Number.isFinite(Number(value.normalize('NFKC'))) && op!=='add'){
