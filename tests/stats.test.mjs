@@ -6,6 +6,7 @@ import {attributes,dossierKey,queueDossier,knownScores} from '../rpg-dossier.js'
 import {attachReceipt,currentState,describeTurn} from '../rpg-engine.js';
 import {prepareCampaign,prepareInline,settleInline,narration} from '../rpg-host.js';
 import {judgePrompt,storyPrompt} from '../story-turn.js';
+import {personalityList,rpgTraitView} from '../personality.js';
 
 const row=(name,value,field='属性')=>({name,value,field});
 const floor=()=>({token:'a123456789abcdef',dice:[1,2,3],events:{items:[]},reactions:{items:[]}});
@@ -281,4 +282,66 @@ test('final chat-completion request includes edits once, with no extra call or m
     assert.equal(read(ctx,p,'辨认','技能经验'),1);
     assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼判定已带入.*发往接口.*感知18/);
     assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 0 处/);
+});
+
+test('RPG continuation retains only verified evidence from the same reply and fills a missing swipe slot',async()=>{
+    const key='char:demo.png:demo',p={rpgMode:'plus',rpgJudge:false,events:[],reactions:[]};
+    const cfg={chatProfiles:{[key]:p},enabledChats:{[key]:true}},events=new EventEmitter();
+    const ctx={...scene(),chat:[action('我问江月是否同意。')],chatId:'demo',characterId:0,mainApi:'openai',
+        characters:[{avatar:'demo.png',name:'江月',data:{personality:'寡言100%'}}],
+        eventTypes:{MESSAGE_RECEIVED:'received',GENERATION_ENDED:'end',GENERATION_STOPPED:'stop'},
+        eventSource:events,extensionSettings:{larre_winmiu_v1:cfg},
+        generateRaw(){assert.fail('extra API');},saveSettingsDebounced(){},setExtensionPrompt(k,v){this.slot=v;}};
+    globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+    globalThis.SillyTavern={getContext:()=>ctx};
+    (await import('../index.js?trait-swipes')).onActivate();
+    const prepare=async type=>{
+        await globalThis.LarreDiceIndependentInterceptor(structuredClone(ctx.chat),8192,()=>assert.fail('aborted'),type);
+        assert.match(ctx.slot,/<!--LP-/);
+        return ctx.chat[0].extra.larreDiceFloorV2;
+    };
+    const turn=await prepare('normal'),token=turn.token;
+    const msg={name:'江月',swipe_id:0,swipes:[]};
+    ctx.chat.push(msg);
+    function receive(type,body,proof=''){
+        msg.mes=body+(proof?'<!--LP-'+token+' '+proof+'-->':'')+'<!--LR-'+token+' {"skip":"闲谈"} -->';
+        msg.swipes[msg.swipe_id]=msg.mes;
+        events.emit('received',1,type);events.emit('end');
+        return msg.extra.larrePersonality;
+    }
+    const original=receive('normal','江月摇了摇头。','谢绝|江月摇了摇头');
+    assert.equal(original.quote,'江月摇了摇头');
+    for(const proof of ['X','']){
+        assert.equal(await prepare('continue'),turn);
+        const row=receive('continue',msg.mes+'风声渐小。',proof);
+        assert.equal(row.quote,original.quote);assert.equal(row.intent,'谢绝');
+        assert.deepEqual(row.check,original.check);
+    }
+    await prepare('continue');
+    const fresh=receive('continue',msg.mes+'江月合上书。','谢绝|江月合上书');
+    assert.equal(fresh.quote,'江月合上书');
+    const prior=structuredClone(msg.swipe_info[0]);
+    await prepare('swipe');
+    msg.swipe_id=1;
+    assert.equal(msg.swipe_info[1],undefined);
+    const other=receive('swipe','江月摆手谢绝。','谢绝|江月摆手谢绝');
+    assert.deepEqual(msg.swipe_info[0],prior);
+    assert.equal(msg.swipe_info[1].extra.larrePersonality.quote,other.quote);
+    assert.ok(msg.swipe_info[1].extra.larreCampaignReceipt);
+    assert.equal(rpgTraitView(ctx,'江月').floor,2);
+    assert.equal(personalityList(ctx,true)[0].rows[0].quote,'江月摆手谢绝');
+    await prepare('continue');
+    msg.swipe_id=0;msg.mes=msg.swipes[0];
+    events.emit('received',1,'continue');events.emit('stop');
+    assert.deepEqual(msg.swipe_info[0],prior);
+    await prepare('continue');
+    assert.equal(receive('continue','换了开头，江月合上书。','X').quote,'');
+    await prepare('regenerate');
+    receive('regenerate','江月摇了摇头。','谢绝|江月摇了摇头');
+    await prepare('regenerate');
+    assert.equal(receive('regenerate',msg.mes+'风声渐小。','X').quote,'');
+    await prepare('regenerate');
+    receive('regenerate','江月摇了摇头。','谢绝|江月摇了摇头');
+    await prepare('continue');
+    assert.equal(receive('continue',msg.mes+'谈话结束。','E').quote,'');
 });

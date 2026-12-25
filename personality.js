@@ -26,7 +26,11 @@ export function storyQuote(text,quote){
 function selectedExtra(msg,strict=false){
     const id=msg.swipe_id??0;
     const info=msg.swipe_info?.[id];
-    if(strict && (msg.swipes?.length>1 || msg.swipe_info?.length>1))return info?.extra;
+    if(strict){
+        if(id!==0 || msg.swipes?.length>1 || msg.swipe_info?.length>1)return info?.extra;
+        // Some hosts create one empty swipe slot before copying message metadata.
+        if(!info?.extra?.larrePersonality && !info?.extra?.larreDiceReports)return msg.extra;
+    }
     return info?.extra??(id===0?msg.extra:null);
 }
 function selected(msg,strict=false){
@@ -34,43 +38,73 @@ function selected(msg,strict=false){
     return typeof rec?.who==='string' && rec.who?rec:null;
 }
 
-// The player owns the draw, but a decision and its quote belong to one reply.
-// Never reuse the last-generated swipe's status when displaying a different one.
+// Validate history against its own player turn, not just the last visible reply.
+export function selectedRpgReply(msg,player){
+    if(!msg || msg.is_user || msg.is_system)return {};
+    const extra=selectedExtra(msg,true),report=extra?.larreDiceReports?.plus;
+    const row=selected(msg,true),floor=player?.extra?.larreDiceFloorV2;
+    if(!report && !row)return {};
+    const text=String(player?.mes??'');
+    if(report && (report.token && report.token!==floor?.token ||
+        report.text && report.text!==stringHash(text) ||
+        report.body && report.body!==stringHash(String(msg.mes??''))))return {mismatch:true};
+    const skip=floor?.rpgTraitSkip;
+    if(skip && skip.token===floor.token && skip.signature===stringHash(text.trim()))return {report};
+    if(!row)return {report};
+    if(!report && floor?.rpgTrait && (floor.rpgTrait.token!==floor.token ||
+        floor.rpgTrait.signature!==stringHash(text.trim()) || floor.rpgTrait.result?.who!==row.who))return {mismatch:true};
+    const quote=storyQuote(msg.mes,row.quote);
+    if(row.rpgEvidence && row.quote && !quote)return {mismatch:true};
+    return {report,row:{...row,quote}};
+}
+
+// A turn can include system messages and several speakers. Read only the
+// selected replies belonging to this player. A skip is not a historical roll.
 export function rpgTraitView(ctx,who){
     const chat=ctx.chat??[],i=chat.findLastIndex(m=>m?.is_user);
     const player=chat[i],floor=player?.extra?.larreDiceFloorV2;
-    if(!floor?.token)return {};
+    if(!player)return {};
+    const state={player:i+1};
+    if(!floor?.token)return state;
     const text=String(player.mes??''),signature=stringHash(text.trim());
     const fits=r=>r?.token===floor.token && r.signature===signature;
     const skip=fits(floor.rpgTraitSkip)?floor.rpgTraitSkip:null;
     const decision=fits(floor.rpgTrait)?floor.rpgTrait:fits(floor.traitDecision)?floor.traitDecision:null;
-    const reply=chat[i+1];
+    if(skip?.reason)return {...state,status:'本楼跳过 · '+skip.reason};
     const run=floor.diceReports?.plus;
-    const reported=r=>r && (!r.token || r.token===floor.token) && (!r.text || r.text===stringHash(text));
-    const missing='本楼未记录性格检定';
-    if(!reply){
-        if(skip?.reason)return {status:'本楼跳过 · '+skip.reason};
-        if(decision?.result?.who)return {status:'本楼预判对象 · '+decision.result.who+'，等待回复'};
-        return reported(run)?{status:missing}:{};
-    }
-    if(reply.is_user || reply.is_system || chat.slice(i+2).some(m=>!m.is_system))return {};
-    const extra=selectedExtra(reply,true),report=extra?.larreDiceReports?.plus;
-    const row=selected(reply,true);
-    if(report && (!reported(report) || report.body && report.body!==stringHash(String(reply.mes??''))))
-        return {status:'本楼记录与所选回复不符，暂不展示',ignore:i+2};
-    if(row?.check && (report || row.rpgEvidence || decision?.result?.who===row.who)){
-        if(row.who!==who)return {status:'本楼记录属于「'+row.who+'」'};
-        const state={floor:i+2};
-        const prior=decision?.result?.who===who && decision.result.prior;
-        const prev=chat[i-1],source=prev && !prev.is_user && !prev.is_system && selected(prev,true);
-        if(prior && source?.who===who && source.rpgEvidence && source.intent===prior &&
-            storyQuote(prev.mes,source.quote) && row.intent===prior && storyQuote(reply.mes,row.quote))
-            state.status='本楼延续 #'+i+' 的决定 · '+prior;
+    let replied=false,other,skipped,mismatch=false;
+    let reported=run && (!run.token || run.token===floor.token) && (!run.text || run.text===stringHash(text));
+    for(let j=chat.length-1;j>i;j--){
+        const reply=chat[j];
+        if(!reply || reply.is_system)continue;
+        replied=true;
+        const entry=selectedRpgReply(reply,player),row=entry.row;
+        if(entry.mismatch){mismatch=true;continue;}
+        if(entry.report)reported=true;
+        if(!row?.check || !(entry.report || row.rpgEvidence || decision?.result?.who===row.who))continue;
+        if(row.check.skip){
+            if(!who || row.who===who)return {...state,status:'本楼跳过 · '+(row.cue||'无需性格检定')};
+            skipped??=row.cue||'无需性格检定';
+            continue;
+        }
+        if(who && row.who!==who){other??=row.who;continue;}
+        state.floor=j+1;
+        state.status=row.quote?'本楼已检定 · 已核对正文摘录':'本楼已掷骰 · 正文待核对';
+        const prior=decision?.result?.who===row.who && decision.result.prior;
+        if(prior && j===i+1 && row.intent===prior && row.quote){
+            const prev=chat[i-1],owner=chat.slice(0,i-1).findLast(m=>m?.is_user);
+            const source=selectedRpgReply(prev,owner).row;
+            if(source?.who===row.who && source.rpgEvidence && source.intent===prior && source.quote)
+                state.status='本楼延续 #'+i+' 的决定 · '+prior;
+        }
         return state;
     }
-    if(skip?.reason)return {status:'本楼跳过 · '+skip.reason};
-    if(reported(run)||report||decision)return {status:missing};
-    return {};
+    if(other)state.status='本楼记录属于「'+other+'」';
+    else if(skipped)state.status='本楼跳过 · '+skipped;
+    else if(mismatch)state.status='本楼记录与所选回复不符，暂不展示';
+    else if(!replied && decision?.result?.who)state.status='本楼预判对象 · '+decision.result.who+'，等待回复';
+    else if(reported || decision)state.status='本楼未记录性格检定';
+    return state;
 }
 
 // Only the selected swipe before the current player turn can carry a decision.
@@ -124,14 +158,18 @@ export function personalityList(ctx,rpg=false){
             [who,...entry.aliases,...(rpg?localNames(entry):[])].some(name=>recent.includes(name))))get(who).book=entry.traits;
     }
     for(const [who,a] of facts.actors)if(a.present===true && named(who) && clean(a.traits))get(who);
+    let player;
     for(const [i,msg] of (ctx.chat??[]).entries()){
+        if(msg?.is_user)player=msg;
         if(!msg || msg.is_user || msg.is_system)continue;
-        const record=selected(msg,rpg);
+        // Skip full-text hashing on turns that have no personality data.
+        if(rpg && !selectedExtra(msg,true)?.larrePersonality)continue;
+        const record=rpg?selectedRpgReply(msg,player).row:selected(msg);
         if(!record || (scenario && record.who===main))continue;
-        if(rpg && !record.check && !record.cue && selectedExtra(msg,true)?.larreDiceReports?.plus)continue;
         const person=get(record.who);
         if(record.traits)person.saved=record.traits;
-        person.rows.push({...record,quote:storyQuote(msg.mes,record.quote),floor:i+1});
+        if(rpg && (!record.check || record.check.skip))continue;
+        person.rows.push({...record,quote:rpg?record.quote:storyQuote(msg.mes,record.quote),floor:i+1});
     }
     return [...people.values()];
 }
@@ -148,17 +186,22 @@ export function bindPersonality(root,context,larre=()=>false){
     const head=el('div','','lr-trait-head'),body=el('div','');
     const count=el('small','');
     head.append(select,count);panel.append(head,body);
-    let people=[],chatKey,deferred=false;
+    let people=[],chatKey,deferred=false,manual='';
     function draw(){
         body.replaceChildren();
         const person=people.find(p=>p.who===select.value);
         const ctx=context(),rpg=larre(),view=rpg?rpgTraitView(ctx,person?.who):{};
-        if(view.status)body.append(el('p',view.status,'lr-help'));
+        if(view.player){
+            const current=el('div','','lr-trait-current');
+            current.setAttribute('role','status');
+            current.append(el('b','本楼 #'+view.player),el('span',(view.status||'本楼未记录性格检定').replace(/^本楼/,'')));
+            body.append(current);
+        }
         if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
         const {original,current,saved}=person;
-        const rows=view.ignore?person.rows.filter(r=>r.floor!==view.ignore):person.rows;
+        const rows=person.rows;
         const latest=rows.at(-1);
-        count.textContent=rows.length+' 楼记录';
+        count.textContent=rows.length+(rpg?' 次检定':' 楼记录');
         function block(title,value){
             const card=el('article','','lr-trait-card');
             card.append(el('strong',title),typeof value==='string'?el('div',value):value);body.append(card);
@@ -228,7 +271,7 @@ export function bindPersonality(root,context,larre=()=>false){
         const last=rows.findLast(r=>Object.hasOwn(r,'intent'));
         if(!rpg && last?.intent)block('当前决定',last.intent);
         const title=!rpg?'最近记录':latest.floor===view.floor?'本楼记录':'历史最近记录';
-        block(title+' · #'+latest.floor,recordBody(latest));
+        block(title+' · #'+latest.floor+(rpg?'（回复）':''),recordBody(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);
         const selective=history.some(hasItems);
         if(selective)body.append(el('p','命中的倾向融入同一次选择，不必逐项外显。未命中只表示这次不突出，原性格不变。摘录仅供对照本次选择。','lr-help'));
@@ -251,7 +294,10 @@ export function bindPersonality(root,context,larre=()=>false){
         }
         body.append(el('small','延续未完的决定，遇到新变故再判，不修改角色卡。','lr-help'));
     }
-    select.addEventListener('change',draw);
+    select.addEventListener('change',()=>{
+        if(larre())manual=select.value;
+        draw();
+    });
     function refresh(){
         if(panel.hidden)return;
         const ctx=context(),key=JSON.stringify([ctx.chatId,ctx.groupId,ctx.characterId]);
@@ -260,11 +306,18 @@ export function bindPersonality(root,context,larre=()=>false){
             return;
         }
         deferred=false;
+        const rpg=larre();
+        if(key!==chatKey)manual='';
         const previous=key===chatKey?select.value:'';
-        chatKey=key;people=personalityList(ctx,larre());
+        chatKey=key;people=personalityList(ctx,rpg);
         select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));
         head.hidden=!people.length;
-        if(people.some(p=>p.who===previous))select.value=previous;
+        let preferred=previous;
+        if(rpg){
+            const latest=people.reduce((best,p)=>(p.rows.at(-1)?.floor??0)>(best?.rows.at(-1)?.floor??0)?p:best,null);
+            preferred=people.some(p=>p.who===manual)?manual:latest?.who??previous;
+        }
+        if(people.some(p=>p.who===preferred))select.value=preferred;
         draw();
     }
     return refresh;

@@ -11,6 +11,18 @@ export function activeBleeding(row){
     return row.field==='流血' && ![0,'0','已止血','止血','无','停止','已停止'].includes(row.value);
 }
 
+// Only explicit, unresolved conditions carry forward. Ordinary exhaustion,
+// appetite changes and low meters are not diagnoses or death checks.
+export function critical(row){
+    if(row.field==='伤势')return severity(row.value)>80 && row.stable!==true;
+    if(row.field!=='状态')return false;
+    const value=String(row.value??'').trim();
+    if(!value || /^(?:0|无|解除|已解除|已恢复|已结束|正常|已好转|稳定|已稳定|已脱险)$/.test(value) ||
+        /脱离危险|转危为安|生命体征稳定|不再|解除|已死|死亡|已故/.test(value))return false;
+    return /^(?:病危|危重|垂危|濒死|生命垂危|危在旦夕|命悬一线|生命危险|生命体征不稳)(?:状态|中)?$/.test(value) ||
+        /^(?:病危|濒死|生命垂危|危重)$/.test(row.name) && /^(?:1|是|持续中?|未解除|恶化|加重)$/.test(value);
+}
+
 export function woundStep(value){
     return (value<=20?2:value<=50?6:value<=80?12:24)*3600;
 }
@@ -19,7 +31,8 @@ export function conditionText(row){
     if(row.field!=='伤势')return row.value;
     const n=severity(row.value);
     if(n==null || !n)return row.value;
-    return woundLabel(n)+' · '+n+'/100'+(row.treated?' · 已处理':n>50?' · 待处理':'');
+    return woundLabel(n)+' · '+n+'/100'+(row.treated?' · 已处理':n>50?' · 待处理':'')+
+        (n>80?(row.stable?' · 已稳定':' · 未确认稳定'):'');
 }
 
 function operation(value){

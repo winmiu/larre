@@ -159,6 +159,9 @@
 #larre-root .lr-tabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
 #larre-root .lr-trait-head:not([hidden]) { display:flex; gap:10px; align-items:center; justify-content:space-between; }
 #larre-root .lr-trait-head select { flex:1; min-width:0; min-height:36px; border-radius:8px; border:1px solid var(--lr-edge); padding:4px 8px; }
+#larre-root .lr-trait-current { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; margin:8px 0; padding:6px 9px; border-radius:8px; background:var(--lr-tint); font-size:.9em; line-height:1.45; }
+#larre-root .lr-trait-current b { white-space:nowrap; font-variant-numeric:tabular-nums; }
+#larre-root .lr-trait-current span { flex:1 1 10em; min-width:0; overflow-wrap:anywhere; }
 #larre-root .lr-trait-card { margin:10px 0; padding:10px 12px; border-radius:10px; background:var(--lr-control); line-height:1.65; white-space:pre-wrap; }
 #larre-root #lr-personality strong { display:block; font-size:.92em; margin-bottom:4px; color:var(--lr-highlight); }
 #larre-root .lr-trait-history summary { padding:9px 0; cursor:pointer; }

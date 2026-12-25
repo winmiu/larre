@@ -1,7 +1,9 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
-import {personalityRecord} from './personality.js';
+import {personalityRecord,storyQuote} from './personality.js';
+import {visibleBody} from './negotiation.js';
+import {reviewCare} from './rpg-care.js';
 import {floorExpression,settleTrait} from './expression.js';
 import {rpgExpression,settleRpgTrait,traitSources} from './rpg-traits.js';
 import {rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
@@ -396,6 +398,21 @@ function finishReconcile(receipt,key){
     if(profile.reconcile===receipt.reconciled){delete profile.reconcile;persist();}
 }
 
+// Only a continuation can extend an already verified choice. Capture this
+// branch before streaming changes the text, then recheck it on receipt.
+function continuationFor(ctx,report,hint) {
+    const msg=ctx.chat.at(-1);
+    if(!hint.intent || !msg?.mes || msg.is_user || msg.is_system)return;
+    const id=msg.swipe_id??0;
+    const multi=msg.swipes?.length>1 || msg.swipe_info?.length>1;
+    const extra=msg.swipe_info?.[id]?.extra??(!multi && id===0?msg.extra:null);
+    const prior=extra?.larreDiceReports?.plus,row=extra?.larrePersonality;
+    if(prior?.token!==report.token || prior.text!==report.text || prior.body!==stringHash(msg.mes) ||
+        !row?.rpgEvidence || row.who!==hint.who || row.intent!==hint.intent ||
+        !storyQuote(visibleBody(msg.mes),row.quote))return;
+    return {msg,id,body:msg.mes,who:row.who,intent:row.intent,quote:row.quote};
+}
+
 function saveDiceReport(msg, report, personality) {
     report.body=stringHash(msg.mes??'');
     report.settled=!!report.counts && !report.reason;
@@ -478,6 +495,24 @@ function receiveVerdict(id, type) {
     const {owner} = currentFloor(ctx, initSettings(), pending.key);
     if (owner[FLOOR_FIELD] !== pending.turn) return;
     const foreignRecord = /<!--LR-[a-f0-9]{16}\s/.test(msg.mes) && !msg.mes.includes('<!--LR-'+pending.turn.token) && !readRecord(msg.mes,pending.turn.token);
+    if(!foreignRecord && pending.report.mode==='plus'){
+        const i=msg.swipe_id??0,prior=pending.continuation;
+        if(prior){
+            if(prior.id!==i)return;
+            const result=pending.turn.rpgTrait?.result;
+            // A host may replace the reply object during streaming. Its own
+            // receipt still counts, but never lend it the old quote.
+            if(prior.msg===msg && msg.mes.startsWith(prior.body) && result?.who===prior.who && result.intent===prior.intent &&
+                pending.report.text===stringHash(String(ctx.chat[playerIndex(ctx)]?.mes??'')))
+                pending.continuedEvidence={quote:prior.quote};
+        }
+        // Some hosts emit MESSAGE_RECEIVED before creating the new swipe's
+        // metadata. Attach both the receipt and its evidence to this slot only.
+        if(Array.isArray(msg.swipes) && Number.isInteger(i) && i>=0 && i<msg.swipes.length){
+            msg.swipe_info??=[];
+            if(Array.isArray(msg.swipe_info))msg.swipe_info[i]??={};
+        }
+    }
     const settleBehavior=pending.report.mode==='plus'?settleRpgTrait:settleTrait;
     if (!foreignRecord && settleBehavior(msg,pending)) ctx.updateMessageBlock?.(id,msg);
     if(!foreignRecord)for(const claim of unverified(pending.boundary,msg.mes))
@@ -508,6 +543,8 @@ function receiveVerdict(id, type) {
         }
         const warning=reviewBargain(pending.campaign.rolls,msg.mes);
         if(warning)pending.log('正文待核 · '+warning+'。','notice');
+        const careWarning=reviewCare(pending.campaign,msg.mes);
+        if(careWarning)pending.log('正文待核 · '+careWarning+'。','notice');
         if (attachReceipt(msg,{...pending.campaign,...fields})) {
             finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report,pending.personality);
@@ -701,7 +738,9 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
             facts.source+' · 识别人物 '+facts.actors.size;
         log('资料 · '+sourceInfo+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
-        const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
+        const playerScene=inline?.hints?.playerScene??campaign?.playerScene;
+        if(plus && playerScene)log('本楼提示 · 玩家取舍依本人设和明示意愿'+(playerScene==='choice'?'':' · 施救条件和实际效果分开判'));
+        const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const rule=plus?rpgBoundaryPrompt(bounds):boundaryPrompt(bounds,true);
         if(rule)log(rule);
         const forecast=judged?classicForecast(turn,bounds):null;
@@ -720,6 +759,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
         pendingVerdict = {turn, key, type, log, campaign, inline, report, forecast, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
+        if(plus && type==='continue')pendingVerdict.continuation=continuationFor(ctx,report,hint);
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);

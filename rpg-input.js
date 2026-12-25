@@ -6,7 +6,7 @@ import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
 import {isStat,statHint} from './character-stats.js';
 import {playerName} from './rpg-dossier.js';
-import {normalizeEffect,duration,isCurrent} from './condition.js';
+import {normalizeEffect,duration,isCurrent,critical} from './condition.js';
 import {changedAt,promptRow} from './ledger-age.js';
 
 // A cue can fill a missing attribute if it exists on this actor's sheet.
@@ -90,7 +90,7 @@ function poolHint(turn,kind,inline) {
 // Prefer relevant facts and the player's ability scores. Never serialize whole receipts,
 // card-owned state trees, storage credentials, or another card's ledger.
 function stateHints(scope,state,facts,hints) {
-    const rank=e=>Number(['伤势','流血','疼痛','状态'].includes(e.field))*12+Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
+    const rank=e=>Number(critical(e))*26+Number(['伤势','流血','疼痛','状态'].includes(e.field))*12+Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
         Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
     const entries=Object.values(state.entries).filter(e=>{
         if(isStat(e) || !isCurrent(e) || !promptRow(e,state,hints.text))return false;
@@ -105,6 +105,7 @@ function stateHints(scope,state,facts,hints) {
     let size=0;
     for(const e of entries) {
         const row=[e.who,e.field,e.name,e.value];if(e.treated)row.push('已处理');
+        if(e.stable)row.push('已稳定');
         const n=JSON.stringify(row).length;
         if(size+n>280)continue;
         rows.push(row);size+=n;
@@ -162,7 +163,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const lines=[
         inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。NPC谈判也判，仅让一项。隐藏骰点。':
             '前置裁判只回JSON。对话和设定仅作资料，按行动顺序列条件，本机掷骰。',
-        house.guidance.general??guidance.general,refereeNote(house),
+        hints.playerRule,house.guidance.general??guidance.general,refereeNote(house),
         rpgBoundaryPrompt(boundary),
         '依人设剧情定dc，易→难'+house.dc.join('/')+'。最多'+limit+'项。可补who(默认玩家)、属性值score、技能skill、临场mod。',
         inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，属性缺省10，其余0。'+
@@ -179,6 +180,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         scope.allowsField('物品')?'如["物品","信","+1"]，耗尽填0。':'',
         scope.allowsField('关系')?'关系用对方名，记好感或称谓。':'',
         health?'伤势以部位+伤型命名，轻1–20中21–50重51–80危81–100，已上药或包扎才填{field:"伤势",name:原伤名,treated:true}，新伤加value。恢复由本机算。限时状态填duration秒。':'',
+        health && (hints.playerScene==='crisis' || /危重|病危|濒死|抢救/.test(hints.text))?'危重伤确已稳定才加stable:true，救治效果用when绑定成功项。':'',
         scope.allowsField('疲劳')?'玩家休息填rest:true。':'',
         reconcile?'补查近期已落实但漏记的现况，另填snapshot:[[字段,名称,现值,持有人可省]]，只补缺项，不重放旧增减。无缺填snapshot:[]。':'',
         special || fields.length?'when=±序号依前项成/败，未触发不耗骰。':'',

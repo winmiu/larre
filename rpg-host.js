@@ -12,6 +12,7 @@ import {dossierFor, dossierPrompt, knownScores,playerName} from './rpg-dossier.j
 import {characterState,statHint} from './character-stats.js';
 import {normalizeEffect,elapsedFrom,isCurrent,conditionText} from './condition.js';
 import {promptRow,changedAt} from './ledger-age.js';
+import {playerScene,playerRule,playerTraits,reviewCare} from './rpg-care.js';
 
 function clip(v,n=550){return typeof v==='string'?v.trim().slice(0,n):'';}
 export function cardFields(ctx){
@@ -69,6 +70,11 @@ function frameFor(ctx,turn,profile) {
     if(turn.campaign?.base===state.head && turn.campaign.text===text && scope.matches(turn.campaign)) return {campaign:turn.campaign};
     const boundary=rpgScene(ctx,index,state.player);
     const hints=sceneHints(scope,message);
+    const mode=playerScene(ctx,index,state,scope);
+    if(mode){
+        hints.playerScene=mode;
+        hints.playerRule=playerRule(mode,playerTraits(ctx));
+    }
     if(boundary.cases.length)hints.lead='';
     return {state,scope,text,index,dossier,boundary,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints};
 }
@@ -243,11 +249,12 @@ function resolve(turn,frame,plan,source,keepChecks) {
             outcome.reconciled=frame.reconcile;
             outcome.notes.push(Array.isArray(plan.snapshot)?'核对近期剧情 · 补记 '+outcome.changes.filter(e=>e.reason==='近期剧情补记').length+' 项。':'模型未返回近期补记清单，仅处理本楼变化。');
         }
+        if(frame.hints.playerScene)outcome.playerScene=frame.hints.playerScene;
         return campaignReceipt(turn,state,text,outcome,scope);
     } catch(error) {
         if(verified && keepChecks) {
             const issue='检定已保留，账本和时间未更新。'+error.message;
-            return campaignReceipt(turn,state,text,{...verified,changes:[],seconds:0,notes:[issue],ledgerIssue:issue},scope);
+            return campaignReceipt(turn,state,text,{...verified,changes:[],seconds:0,notes:[issue],ledgerIssue:issue,playerScene:frame.hints.playerScene},scope);
         }
         if(checked){error.checked=checked;error.checkedRolls=checkedRolls.filter(r=>!r.skipped);}
         throw error;
@@ -305,10 +312,12 @@ export function settleInline(turn,frame,record,keepChecks=false,body) {
     if(plan[echo])receipt.notes.push('回执缺少目标，已核对谈判双方、正文和原骰点，按首项预判补全。');
     const warning=reviewBargain(receipt.rolls,body);
     if(warning)receipt.notes.push('正文待核 · '+warning+'。');
+    const careWarning=reviewCare(receipt,body);
+    if(careWarning)receipt.notes.push('正文待核 · '+careWarning+'。');
     return receipt;
 }
 
-export function narration(c) {
+export function narration(c,ctx) {
     const clock=c.seconds && c.rolls.length?'经过 '+c.seconds+' 秒。':'';
     const roll=c.conditional;
     const visible={...c,notes:c.ledgerIssue?[]:roll?c.notes.filter(n=>!n.startsWith('免检')):c.notes.filter(n=>!n.startsWith('正文待核')&&!n.startsWith('回执缺少目标'))};
@@ -317,5 +326,6 @@ export function narration(c) {
     const cue=roll?'若本楼实际写到'+roll.name+'，'+roll.total+'对'+roll.dc+'，'+concession(roll)+'。'+limits+(roll.context?'。'+roll.context:'')+'。未发生则略。':'';
     const current=c.ongoing?.split('，').filter(s=>!/(?:^|·)(?:set|add|note)\s*$/i.test(s)).join('，');
     const ongoing=current?'仍持续：'+current+'。\n':'';
-    return '【larre · 本楼已结算】\n'+ongoing+describeTurn(visible)+'\n'+clock+cue+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
+    const agency=c.playerScene?playerRule(c.playerScene,playerTraits(ctx),true)+'\n':'';
+    return '【larre · 本楼已结算】\n'+agency+ongoing+describeTurn(visible)+'\n'+clock+cue+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
 }

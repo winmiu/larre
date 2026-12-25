@@ -1,5 +1,5 @@
-import {decideTrait} from './rpg-trait-roll.js';
-import {traitsFor,intentText,storyQuote} from './personality.js';
+import {decideTrait,explicitSituation} from './rpg-trait-roll.js';
+import {traitsFor,intentText,storyQuote,selectedRpgReply} from './personality.js';
 import {castFor,isScenario,localNames,acuRoster} from './cast.js';
 import {mainName,named} from './scene-data.js';
 import {stringHash} from './reply-audit.js';
@@ -12,9 +12,9 @@ function historyFor(ctx,index,who){
     for(let i=index-1;i>=0 && i>=index-80;i--){
         const m=ctx.chat[i];
         if(!m || m.is_user || m.is_system)continue;
-        const id=m.swipe_id??0;
-        const branch=m.swipe_info?.[id]?.extra;
-        const row=(branch??(id===0 && !(m.swipes?.length>1 || m.swipe_info?.length>1)?m.extra:null))?.larrePersonality;
+        let owner=i-1;
+        while(owner>=0 && !ctx.chat[owner]?.is_user)owner--;
+        const {row}=selectedRpgReply(m,ctx.chat[owner]);
         const verified=row?.who===who && row.rpgEvidence && !!storyQuote(visibleBody(m.mes),row.quote);
         if(first){
             if(verified && row.check && !row.check.skip && !row.check.missing){
@@ -40,6 +40,59 @@ function roster(msg){
     const list=panel?.split(/(?:当前|本场)(?:交互|互动|在场)(?:NPC|人物|角色)列表[^\n]*/i)?.[1];
     return new Set([...list?.matchAll(/^\s*\[([^|\]\r\n]{1,32})\|/gm)??[]].map(m=>m[1].trim()));
 }
+
+// Very short updates often omit the other party. Only connect a changed
+// circumstance to a named actor who made a matching decision in visible prose.
+// A table row, a passing mention and a person's private plans do not suffice.
+const subjects=[
+    ['饮食',/进食|食欲|胃口|饭量|吃不下|吃得|吃的|饭菜|饭碗|拒食|不肯吃|不想吃|不再吃|没吃|喝不下|不肯喝|没喝|喝水|饮水/,/饭|粥|进食|食物|食欲|吃饭|餐|清汤|饮食|饮水|喝水|饭量|胃口|营养/],
+    ['照料',/伤势|伤口|病情|病症|病痛|疗伤|病况|症状|服药|吃药|手术|治疗|用药|换药/,/照顾|照料|护理|药|伤势|伤口|病|医生|大夫|医师|手术|治疗/],
+    ['出行',/出发|出门|离开|出城|改道|启程|行程|出行|转车|搬走|回家|远行|同行|上车/,/出发|出门|离开|出城|出行|启程|行程|回家|上车|接送|车票|船票|同行|护送/],
+    ['任务',/任务|交货|交差|委托|期限|进度|工期|行动计划|交接/,/任务|交货|交差|委托|期限|进度|工期|行动计划|交接/],
+    ['交易',/报价|合同|合约|交易|定金|还款|偿还|付账|付款|交钱|交款|租金|账期/,/报价|合同|合约|交易|定金|还款|偿还|付账|付款|交钱|交款|租金|账期/],
+];
+const directive=/安排|吩咐|下令|交代|嘱咐|指派|规定|命令|叮嘱|责令|决定|委托|要求|照常|照旧|照送|照办|必须|不准|不许|不得|一定要|(?:让|叫|派)(?:人|他们|她们|他|她|你|[\p{L}]{2,5})?(?:继续|按时|负责|送|准备|备好|配好|取来|去取|拿来|照看|执行|去办|去做)/u;
+// Keep spoken words intact, including "我心里觉得…", but not an unspoken
+// aside after the dialogue. The full input still identifies the floor.
+function publicAction(text){
+    return text.replace(/[「“『"][^」”』"\n]*[」”』"]|(?:我)?(?:心想|暗想|心里|心中|心底|内心|暗自(?:想|猜|盘算)|默念|只是在想)(?:[^。！？；\n「“『"]|[「“『"][^」”』"\n]*[」”』"])*/gu,
+        part=>/^[「“『"]/.test(part)?part:'').trim();
+}
+const change=/越来越|愈发|逐渐|一天比一天|恶化|加重|好转|减退|大减|骤减|再也|不再|没法|无法|不能|不愿|不想|不肯|拒绝|不同意|不打算|不做|做不到|反悔|取消|中断|耽误|推迟|延期|赶不上|来不及|吃不下|喝不下|没吃|改主意|违约/;
+function changedSubjects(text){
+    if(text.length>220 || /换个话题|转场|如果|假如|假设|听说|梦见|并未|并没有|没有变化|^[(（]/.test(text))return [];
+    // Require a player or omitted subject and a change in the same clause.
+    const clauses=text.split(/[。！？；\n]/).filter(s=>!/^\s*(?:[「“『"]|最近|这几天|现在|今天)*(?:他|她|你|您|对方|别人|我们)/u.test(s))
+        .flatMap(s=>s.split(/[，,]/)).map(part=>part.trim().replace(/^(?:[「“『"]|我|但是?|可是|却|也|又|已经|最近|这几天|现在|今天|渐渐|开始|还是)+的?/u,''));
+    return subjects.filter(([,current])=>clauses.some(part=>{
+        const event=change.exec(part),topic=current.exec(part);
+        return event && topic && Math.min(event.index,topic.index)===0;
+    }));
+}
+function priorAssignment(body,changes,declined,aliases){
+    const recent=body.slice(declined?-200:-2800);
+    for(const s of recent.split(/[。！？；\n]/).reverse()){
+        const line=s.trim().replace(/^[”」』"’]+/,'');
+        const who=aliases.find(n=>line.startsWith(n));
+        if(!who)continue;
+        const action=line.slice(who.length,who.length+135);
+        if(/^(?:的|被|听|收到|接到|转述|照着|按照|遵照|依照|遵从|转达|看见|得知)|假如|如果|打算|以为|想起|回忆|传闻|听说|心想|暗想|从未|没有|并未|并非/.test(action))continue;
+        const topic=(declined?subjects:changes).find(([,,prior])=>prior.test(action));
+        if(!declined && !topic)continue;
+        if(/取消|作废|撤回|撤销|不再|已经结束/.test(action))return '';
+        const order=directive.exec(action);
+        if(!order || declined && !/你|您|朝我|对我|向我/.test(action))continue;
+        // A different subject before the directive (护士安排, 医生要求)
+        // makes the named actor a bystander or messenger.
+        const prefix=action.slice(0,order.index).split(/[，,：:「“『"]/).at(-1).trim();
+        const delegated=/^(?:让|叫|派)/.test(order[0]) && /[“「『":：]/.test(action.slice(0,order.index)) &&
+            (/^[你您]$/.test(prefix) || topic?.[2].test(prefix) && /^[\p{L}]{1,8}[你您]$/u.test(prefix));
+        if(prefix && !/^(?:随后|随即|便|又|亲自|立刻|早已|已经|再次|直接|当即|对你|向你|对我|向我|说|道)+$/.test(prefix) &&
+            !delegated && !(/^照/.test(order[0]) && topic?.[2].test(prefix)))continue;
+        return topic?.[0]??'当面要求';
+    }
+    return '';
+}
 export function traitSources(ctx,index){
     const cast=castFor(ctx),acu=acuRoster(cast);
     const last=ctx.chat.slice(0,index).findLast(m=>!m.is_user&&!m.is_system);
@@ -56,6 +109,11 @@ function focusFor(ctx,index,facts,scene,text){
         ??text.match(/([\p{L}]{1,4}(?:医生|先生|小姐|老师|店员|警官|老板|大夫|队长))(?:来|到|在|[，,：:])/u)?.[1];
     const continuation=/继续|接着|刚才|此事|这件事|怎么办|刚刚|上一个|先前|还是|再问|追问|接下来|方才/.test(text) && !/转场|换个话题|另一个|次日|翌日|[天年月]后/.test(text);
     const pair=scene?.cases?.find(c=>c.kind==='opposed');
+    const answer=text.replace(/^(?:我)?(?:说道|回答|回绝|抗议|喊道|说)[，,：:\s]*/,'').replace(/^(?:我)?[“「『"]|[。！!，,」”』"]+$/g,'');
+    const declined=/^(?:我)?(?:[轻微缓慢着地声]+)?(?:摇了?摇?头|拒绝了?|不同意|没答应|没有答应|不答应|不肯|不行|不要|不去|不愿意)$/.test(answer);
+    const changes=changedSubjects(text);
+    const implicit=!pair && !ctx.groupId && (declined || changes.length);
+    const voiced=!ctx.groupId && /^(?:我)?(?:.{0,12}(?:说道|开口|回答|回绝|质疑|反驳|质问|反问|抗议|提议|喊道|追问|说)[，,：:\s]*)?[「“『"]/.test(text) && !/心想|暗想|自言自语|想起/.test(text);
     const candidates=[];
     for(const who of new Set([...cast.keys(),...facts.actors.keys(),main])){
         const actor=facts.actors.get(who),entry=cast.get(who);
@@ -76,16 +134,23 @@ function focusFor(ctx,index,facts,scene,text){
         const here=actor?.present??(listed.size?onList:aliases.map(n=>acu?.get(n)).find(v=>v!=null));
         const engaged=here!==false && (recent || (here && has(body)));
         const elsewhere=target && !/^(他|她|你|您|对方)/.test(target) && !has(target);
-        if(!direct && !lead && !other && !namedNow && !addressMain && !(engaged && (reply||continuation)))continue;
+        const assigned=implicit && !elsewhere && engaged && priorAssignment(body,changes,declined,aliases);
+        const situation=!ctx.groupId && here && has(tail) && !elsewhere &&
+            !/^(?:[（(]|他|她|对方)|转场|假如|如果|假设/.test(text) &&
+            explicitSituation({...traitsFor(ctx,facts,who),book:entry?.traits},text);
+        const exchange=situation || (voiced || /^(?:这次)?我自己(?:决定|选|做主)[。！!]*$/.test(text)) && here && has(tail);
+        if(!direct && !lead && !other && !namedNow && !addressMain && !(engaged && (reply||continuation||assigned||exchange)))continue;
         const prior=historyFor(ctx,index,who);
         if(!continuation)prior.intent='';
-        const rank=direct?7:lead?6:other?5:namedNow?3:addressMain && recent?2:
-            !ctx.groupId && !elsewhere && engaged && (reply || prior.intent)?1:0;
+        const rank=direct?7:lead?6:other?5:namedNow?3:(addressMain && recent || assigned)?2:
+            !ctx.groupId && !elsewhere && engaged && (reply || prior.intent || exchange)?1:0;
         if(!rank)continue;
         const person={...traitsFor(ctx,facts,who),book:entry?.traits};
         if(!person.book && !person.current && !person.original)continue;
-        candidates.push({who,person,rank,prior,tail,subject:lead||other?pair:null,
-            basis:lead||other?'本楼对抗':namedNow?'本楼点名':actor?.present?'MVU 在场':onList?'上楼正文与交互名单':here?'上楼正文与 ACU':'上楼互动'});
+        const topic=assigned||'';
+        const implicitReply=!!exchange && !reply && rank===1;
+        candidates.push({who,person,rank,prior,tail,subject:lead||other?pair:null,topic,spokenOnly:implicitReply && voiced,indirect:!!topic || implicitReply,
+            basis:lead||other?'本楼对抗':namedNow?'本楼点名':topic?'上楼安排与本楼变化 · '+topic:situation?'在场人物与原设条件':actor?.present?'MVU 在场':onList?'上楼正文与交互名单':here?'上楼正文与 ACU':'上楼互动'});
     }
     candidates.sort((a,b)=>b.rank-a.rank);
     if(candidates[1]?.rank===candidates[0]?.rank)return null;
@@ -93,7 +158,7 @@ function focusFor(ctx,index,facts,scene,text){
 }
 const hits=check=>(check.items??[check]).filter(item=>item.hit);
 function cue(result,token){
-    const {who,check,intent,prior,pending}=result;
+    const {who,check,intent,prior,pending,observedOnly}=result;
     if(!check || check.skip)return '';
     const chosen=hits(check);
     const quiet=(check.items??[check]).filter(c=>!c.hit).map(c=>
@@ -103,7 +168,8 @@ function cue(result,token){
         chosen.length>1 && '兼顾「'+chosen[1].trait+'」，合为一个反应',
         quiet.length && '本次不以「'+quiet.join('、')+'」主导，也不换手段强行表现',
         '守原有动机和底线，不反转人设或改成败'].filter(Boolean).join('，');
-    return (pending?'若实际交涉，':'')+who+'：'+choice+'。末附<!--LP-'+token+' 决定|本人行为原句-->各≤12字，无新抉择X，事毕E。';
+    const condition=pending?'若实际交涉，':observedOnly?'仅本人知情且须回应时，':'';
+    return condition+who+'：'+choice+'。末附<!--LP-'+token+' 决定|本人行为原句-->各≤12字，无新抉择X，事毕E。';
 }
 function describe(result){
     const c=result.check;
@@ -113,7 +179,7 @@ function describe(result){
 }
 export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
     if(index<0||!turn?.token)return {line:'',reason:'无玩家输入'};
-    const text=String(ctx.chat[index]?.mes??'').trim(),signature=stringHash(text);
+    const raw=String(ctx.chat[index]?.mes??'').trim(),signature=stringHash(raw);
     const skipped=turn.rpgTraitSkip;
     if(skipped?.locked && skipped.token===turn.token && skipped.signature===signature)
         return {line:'',reason:skipped.reason};
@@ -134,26 +200,31 @@ export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
         old?.who && old.check?.trait && typeof old.check.hit==='boolean'){
         result={who:old.who,check:{...old.check},intent:safeIntent(old.intent)};
     }else{
-        if(!text || text.length>1600 || /出戏|系统指令|\bOOC\b/i.test(text))return skip('非明确互动');
+        if(!raw || raw.length>1600 || /出戏|系统指令|\bOOC\b/i.test(raw))return skip('非明确互动');
+        const text=publicAction(raw);
+        if(!text)return skip('非明确互动');
         if(!scene?.cases?.some(c=>c.kind==='opposed') &&
             (/回忆|听说|想起|提起|照片里|梦见|传闻/.test(text) || /^(?:我)?(?:向.{1,16})?(?:问好|打招呼|道早安|早安|晚安|你好|谢谢)[。！!，]*$/.test(text)))
             return skip('日常或转述，沿用剧情');
         const focus=focusFor(ctx,index,facts,scene,text);
         if(!focus)return skip('未确认主要互动对象，沿用原设');
-        const {who,person,prior,tail,subject,basis}=focus;
+        const {who,person,prior,tail,subject,basis,topic,indirect}=focus;
         // A name in the narration is not by itself a decision. A brief reply
         // may refer back to a condition set up in the preceding exchange.
         const directChoice=!!subject || /[?？]|请教|请求|求助|发问|(?:我|想|再|追|敢|质|询|反|试)问|抉择|决定|答应|拒绝|挣脱|阻拦|质疑|要求|提议|交涉|谈判|求情|不去|不同意|不愿|怎么办|能否|愿不愿|要不要|选哪个/.test(text);
         const response=text.length<90 && /^(?:[「“『"]|我(?:答|问|摇|点|追问|拒绝|回答))/.test(text) &&
             !/并未|没有|不是|转场|换个话题|次日|翌日/.test(text);
-        const context={text,directChoice,related:response?tail.slice(-160):''};
+        // Do not attach the player's unspoken aside to an implicitly
+        // addressed character just because it follows quoted dialogue.
+        const said=focus.spokenOnly?text.match(/[「“『"]([^」”』"]+)[」”』"]/u)?.[1]??'':text;
+        const context={text:said,directChoice,related:response?tail.slice(-160):'',topic};
         const check=decideTrait(ctx,who,person,turn.token,context,prior.history,random);
-        if(!check)return skip('没有匹配当前场景的性格依据');
+        if(!check)return skip(who+' · 没有匹配当前场景的性格依据');
         // A prior decision may combine several motives. Do not reintroduce it
         // through another hit when one of the original motives drops out.
         const active=new Set(hits(check).map(item=>item.trait));
         const carry=prior.previousHits.length && prior.previousHits.every(trait=>active.has(trait));
-        result={who,check,prior:carry?prior.intent:'',pending:!!subject?.pending,focus:basis};
+        result={who,check,prior:carry && !indirect?prior.intent:'',pending:!!subject?.pending,observedOnly:indirect,focus:basis};
     }
     result.line=cue(result,turn.token);
     result.hint=result.intent?'决定 · '+result.intent:'本机已预判，待核对正文';
@@ -200,7 +271,13 @@ export function settleRpgTrait(msg,pending){
             row.cue='决定 · '+row.intent;
             result.hint=row.cue;
             result.line=cue(result,turn.token);
-            result.reason=describe(result);
+            result.reason=[result.focus,describe(result)].filter(Boolean).join(' · ');
+        }else if(pending.type==='continue' && result.intent && pending.continuedEvidence?.quote &&
+            (!matches.length || matches.length===1 && /^X$/i.test(raw)) &&
+            storyQuote(visibleBody(msg.mes),pending.continuedEvidence.quote)){
+            row.quote=pending.continuedEvidence.quote;
+            row.intent=result.intent;
+            row.cue='沿用同楼决定 · '+row.intent;
         }else row.cue='未核对到本次正文摘录，表现待确认';
     }
     decision.status=who+' · '+row.cue;

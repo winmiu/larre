@@ -58,6 +58,19 @@ function gateMatches(gate,scene){
     return matchWord(key,scene) || matchWord(key,scene.replace(/(?:正在|了|的)(?=[\p{Script=Han}])/gu,''));
 }
 
+// An explicit condition supplied by a card can itself link a new event to
+// a participant. No sampling or trait guesses in this pass.
+export function explicitSituation(person,text){
+    const scene=normalize(text);
+    for(const raw of [person.book,person.current,person.original]){
+        if(typeof raw!=='string')continue;
+        for(const {gate} of fragments(raw)){
+            if(gate && gateMatches(gate,scene).length>=2)return true;
+        }
+    }
+    return false;
+}
+
 // Only link situations to the character's own words, without introducing
 // new traits, actions, or fixed probabilities from a situation.
 const links=[
@@ -69,10 +82,14 @@ const links=[
     [/慷慨|吝啬|大方|节俭|小气/,/借钱|捐款|付账|请客|买单|分账|资助/],
     [/心软|同情心|富有同情|乐于助人/,/求助|求情|恳求|求救|伸出援手/],
 ];
-function signal(trait,scene){
+function signal(trait,scene,topic){
     const key=root(trait);
     const literal=matchWord(key,scene);
     if(literal && key.length>1)return {key:literal,weight:22,reason:'本楼原词'};
+    if(/^(?:伪善|虚伪|表里不一|道貌岸然|装好人)/.test(key)){
+        const word=visibleMatch(scene,/假惺惺|惺惺作态|说一套做一套|表里不一|装好人|装作好人|虚情假意/);
+        if(word)return {key:word,weight:12,reason:'言行受到质疑'};
+    }
     const link=links.find(([pat])=>pat.test(key));
     if(link && !/^(?:无|没|不|缺乏|并非|没有)/.test(key)){
         const word=visibleMatch(scene,link[1]);
@@ -84,6 +101,14 @@ function signal(trait,scene){
                 !/拒绝|挣脱|反对|质疑|反驳|问|说|答|嘲|责|争|挑战|拆穿|揭穿|求|丢脸|羞|批评|谈判|交涉|质问|承诺|道歉|指认|讥讽|自作主张|自己决定/.test(scene))return null;
             return {key:word,weight:12,reason:'互动线索'};
         }
+    }
+    // A change to an existing arrangement is evidence for one response,
+    // not proof that the player is disobeying, or that the NPC knows yet.
+    if(topic && !/^(?:无|没|不|缺乏|并非|没有)/.test(key)){
+        const planning=/谨慎|审慎|细心|周到|负责|尽责|固执|执拗|死板|灵活|变通|控制欲|掌控欲|支配欲|独断|专断|喜欢掌控/.test(key);
+        const care=/^(?:照料|饮食)$/.test(topic) && /体贴|心软|关心|善解人意|冷漠|冷淡|富有同情|细致|耐心/.test(key);
+        const promise=/^(?:任务|交易|出行)$/.test(topic) && /守信|重诺|信守|守时|重承诺/.test(key);
+        if(planning || care || promise)return {key:'安排变化',weight:10,reason:topic+'安排有变'};
     }
     return null;
 }
@@ -133,14 +158,14 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
             const existing=written.get(key);
             if(rate!==null && (!existing || (gate && existing.origin===origin && !existing.gate)))
                 written.set(key,{rate,origin,gate});
-            const proof=trigger?{key:trigger,reason:'原设条件',weight:40}:signal(trait,scene);
+            const proof=trigger?{key:trigger,reason:'原设条件',weight:40}:signal(trait,scene,selection?.topic);
             const tone=emphasis(trait);
             const repeat=recent.reduce((sum,r,i)=>{
                 const items=r.check.items??[r.check];
                 return sum+(items.some(c=>c.hit && c.trait && root(c.trait)===key)?5-i:0);
             },0);
             // An indirect link can select a trait without boosting its probability.
-            const relevance=proof?(proof.weight===12?0:proof.weight):(overlap(trait,scene)?8:0);
+            const relevance=proof?(proof.weight<=12?0:proof.weight):(overlap(trait,scene)?8:0);
             const score=primary+tone/2+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
             const option={trait,key,origin,proof,score,tone,relevance,primary,repeat};
             const old=choices.get(key);

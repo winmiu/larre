@@ -153,6 +153,113 @@ test('scenario aliases stay local and a miss cannot appoint an untested replacem
     assert.match(start(ctx,{token},()=>0).hint.focus,/ACU/);
 });
 
+test('a short change can refer to the previous decision maker without naming them',()=>{
+    const card={name:'远航模拟器',data:{character_book:{entries:[
+        {content:'姓名：领队\n秘密：本名是「安宁」，未公开\n性格：体贴60%、谨慎、好胜'},
+        {content:'姓名：同伴\n性格：谨慎'},
+    ]}}};
+    const ctx=chat('我最近的胃口越来越差。',card);
+    const before='<content>安宁放下杯子，“午饭照送。”同伴关好窗户。</content>';
+    const list='<status_panel>当前互动人物列表\n[领队|在场]\n[同伴|在场]</status_panel>';
+    ctx.chat.unshift({mes:before+list});
+    const t={token},h=start(ctx,t,()=>.2).hint;
+    assert.equal(h.who,'领队');
+    assert.equal(h.check.items.length,1);
+    assert.equal(h.check.rate,60);
+    assert.match(h.reason,/上楼安排.*饮食/);
+    assert.match(h.line,/知情且须回应/);
+    assert.doesNotMatch(JSON.stringify(t),/安宁|同伴|好胜|午饭照送/);
+    assert.equal(start(ctx,t,noDraw).hint.line,h.line);
+    ctx.chat[0].mes='安宁转身整理背包，“先收好雨衣，午餐照送。”'+list;
+    ctx.chat[1]=user('我的饭量逐渐减退。');
+    const indirect=start(ctx,{token},()=>.5).hint;
+    assert.equal(indirect.who,'领队');
+    assert.match(indirect.reason,/饮食/);
+    assert.doesNotMatch(indirect.line,/安宁|照送/);
+    ctx.chat[0].mes='<content>安宁答道：“餐食你让人准备好。”同伴安静地走了。</content>'+list;
+    ctx.chat[1]=user('我还是吃不下饭。');
+    assert.equal(start(ctx,{token},()=>.5).hint.who,'领队');
+    for(const [previous,now] of [
+        [before,'我吃完了饭。'],[before,'我无法按时付款。'],[before,'假如我吃不下饭。'],
+        [before,'转场，我越来越吃不下。'],[before,'我对医生说：“我吃不下了。”'],
+        ['<content>安宁看了看钟。</content><status_panel>安宁安排了晚饭。</status_panel>','我吃不下了。'],
+        ['安宁没有安排晚饭。','我吃不下了。'],['安宁安排晚饭。同伴安排送饭。','我吃不下了。'],
+        ['安宁听从同伴的安排送饭。','我吃不下了。'],
+        [before,'她的饭量逐渐减退。'],[before,'他吃不下了。'],[before,'我的妹妹胃口越来越差。'],
+        [before,'她最近胃口不好，吃不下了。'],
+        ['安宁安排晚饭。安宁随后取消晚饭安排。','我吃不下了。'],
+        ['安宁坐在一旁，护士安排晚饭。','我吃不下了。'],
+        ['安宁说：“医生要求你按时吃药。”','我拒绝。'],
+        ['安宁要求你按时喝水。','我按时喝水，但无法出发了。'],
+    ]){
+        ctx.chat[0].mes=previous+list;ctx.chat[1]=user(now);
+        assert.equal(start(ctx,{token},noDraw).hint.line,'',now);
+    }
+    ctx.chat[0].mes=before+'<status_panel>当前互动人物列表\n[同伴|在场]</status_panel>';
+    ctx.chat[1]=user('我吃不下了。');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+});
+
+test('a short refusal keeps the subject of a direct request, including care and commitments',()=>{
+    const ctx=chat('我摇头。',{name:'方安',data:{personality:'体贴、守信'}});
+    ctx.chat.unshift({name:'方安',mes:'方安叮嘱你必须按时服药。'});
+    for(const text of ['我摇了摇头。','我不愿意。','“我不愿意。”','我说：“不行。”']){
+        ctx.chat[1]=user(text);
+        const h=start(ctx,{token},()=>.3).hint;
+        assert.equal(h.check.trait,'体贴',text);
+        assert.match(h.reason,/照料/);
+    }
+    ctx.chat[0].mes='方安安排明早出发。';
+    ctx.chat[1]=user('我没吃饭，也赶不上出发了。');
+    assert.equal(start(ctx,{token},()=>.3).hint.check.trait,'守信');
+});
+
+test('a short scene can use a custom condition or direct accusation without a name',()=>{
+    const ctx=chat('钟楼鸣响了。',{name:'城镇模拟器',data:{character_book:{entries:[
+        {content:'姓名：方安\n性格：钟楼鸣响时保持沉默；伪善；控制欲'},
+    ]}}});
+    const roster='<status_panel>当前互动人物列表\n[方安|在场]</status_panel>';
+    ctx.chat.unshift({mes:'方安走上台阶。'+roster});
+    assert.equal(start(ctx,{token},()=>.2).hint.check.trait,'保持沉默');
+    ctx.chat[1]=user('钟楼并没有鸣响。');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+    ctx.chat[1]=user('“你少在我面前假惺惺的。”');
+    assert.deepEqual(start(ctx,{token},()=>.2).hint.check.items.map(i=>i.trait),['伪善']);
+    ctx.chat[1]=user('我自己决定。');
+    assert.equal(start(ctx,{token},()=>.2).hint.check.trait,'控制欲');
+    ctx.chat[0].mes='风声。'+roster;
+    ctx.chat[1]=user('钟楼鸣响了。');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+});
+
+test('a private aside cannot trigger a draw through a pronoun or named addressee',()=>{
+    const ctx=chat('',tableCard);
+    ctx.chat.unshift({mes:'方安坐了下来。<status_panel>当前互动人物列表\n[方安|在场]</status_panel>'});
+    for(const text of ['我说：“谢谢你。”心里猜这里有陷阱。','我对方安说：“放心。”我暗想这里有陷阱。',
+        '我心想：“方安会不会察觉陷阱？”','我对方安说：“谢谢。”心想：“不该说。但这里有陷阱。”']){
+        ctx.chat[1]=user(text);
+        assert.equal(start(ctx,{token},noDraw).hint.line,'',text);
+    }
+    ctx.chat[1]=user('我对方安说：“这里有陷阱。”我暗想他会如何反应。');
+    assert.equal(start(ctx,{token},()=>.3).hint.check.trait,'谨慎');
+});
+
+test('a changed plan, direct refusal or active dialogue works with different cards',()=>{
+    const ctx=chat('我赶不上出发了。',tableCard);
+    ctx.chat.unshift({mes:'方先生安排明早出发。'});
+    assert.equal(start(ctx,{token},()=>.8).hint.who,'方安');
+    ctx.chat[0].mes='方安嘱咐你：“必须带上印章。”';
+    ctx.chat[1]=user('我摇了摇头。');
+    assert.equal(start(ctx,{token},()=>.8).hint.who,'方安');
+    ctx.chat[0].mes='方先生低头思索。<status_panel>当前互动人物列表\n[方安|在场]</status_panel>';
+    ctx.chat[1]=user('我说道：“这里有陷阱。”');
+    assert.equal(start(ctx,{token},()=>.8).hint.who,'方安');
+    ctx.chat[1]=user('我说道：“吃完了。”');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+    ctx.chat[1]=user('我说道：“吃完了。”我心里觉得有陷阱。');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+});
+
 test('two distinct cues, one choice, no extra draws on retry or continuation',()=>{
     const ctx=chat('我当众拒绝江月的安排。',{name:'江月',data:{personality:'控制欲80%、爱面子60%、多疑、从不背叛'}});
     for(const values of [[.01,.01],[.01,.99],[.99,.01],[.99,.99]]){

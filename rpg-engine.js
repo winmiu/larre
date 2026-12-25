@@ -6,7 +6,8 @@ import {stringHash} from './reply-audit.js';
 import {poolVerdict} from './story-turn.js';
 import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
-import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep} from './condition.js';
+import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep,critical} from './condition.js';
+import {failedCare} from './rpg-care.js';
 import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
 import {markChange} from './ledger-age.js';
 
@@ -269,7 +270,7 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   const e=normalizeEffect(raw);
   if(!e || typeof e!=='object')throw Error(at+' 格式有误');
   if(!cleanLedgerRow(e) || ((e.value==null || (typeof e.value==='string' && !e.value.trim())) &&
-      !(e.field==='伤势' && e.treated===true && e.value==null))){
+      !(e.field==='伤势' && (e.treated===true || e.stable===true) && e.value==null))){
    notes.push(at+'已跳过 · 操作词错位或缺少实际值');
    continue;
   }
@@ -282,12 +283,18 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    name=Object.values(state.entries).find(r=>r.who===who && r.field===field)?.name??'经验';
   if(!fields.has(field))throw Error('记录项未启用：'+field);
   if(readonly(field,name,who)){notes.push(name+'由原卡记录');continue;}
+  const prior=before(who,field,name);
+  if(failedCare(rolls,{...e,who,name},state.player,prior)){
+   notes.push('救治未成功，不记入对应好转 · '+name);
+   if(field!=='伤势'||e.value==null || e.op==='add' && !(Number(e.value)>0))continue;
+   // The treatment may fail even though the injury itself is real.
+   e.treated=false;e.stable=false;
+  }
   const denied=checkTerms({...e,who});
   if(denied){notes.push('未记入 · '+denied);continue;}
   let value;
-  const prior=before(who,field,name);
   const textSet=e.op==='set' && ['档案','状态','伤势','流血','疼痛','同伴','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
-  if(field==='伤势' && e.treated===true && e.value==null){
+  if(field==='伤势' && (e.treated===true || e.stable===true) && e.value==null){
    value=severity(prior?.value);
    if(!value){notes.push(name+' · 未匹配原伤，未标记处理');continue;}
   }
@@ -311,13 +318,19 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    // A model describing the same wound cannot reset its recovery clock each floor.
    if(prior && old==null && next===0){notes.push(name+' · 未知伤情，未直接清除');continue;}
    if(prior && old>0 && (next==null || next<=old)){
-    if(e.treated===true && !prior.treated)Object.assign(record(who,field,name,old,reason),{treated:true,since:now,step:prior.step||woundStep(old)});
+    const stable=old>80 && e.stable===true && (e.treated===true || prior.treated);
+    if(e.treated===true && !prior.treated || stable && !prior.stable){
+     const same=record(who,field,name,old,reason);
+     Object.assign(same,{treated:true,since:now,step:prior.step||woundStep(old)});
+     if(stable)same.stable=true;
+    }
     else if(next!==old)notes.push(name+' · 保留原伤势，按剧情时间恢复');
     continue;
    }
    if(next===0 && !prior)continue;
    const wound=record(who,field,name,value,reason);
    if(next>0)Object.assign(wound,{treated:e.treated===true,since:now,step:woundStep(next)});
+   if(next>80 && wound.treated && e.stable===true)wound.stable=true;
   }else {
    const entry=record(who,field,name,value,reason);
    if(field==='状态' && e.duration!=null)entry.until=now+whole(e.duration,1,31536000,at+' 状态持续秒数');
@@ -408,6 +421,7 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
  for(const [key,row] of Object.entries(state.entries)){
   const {who,field,name,value}=row;
   if(changes.has(key)||readonly(field,name,who))continue;
+  if(critical(row))continue;
   if(field==='状态' && row.until!=null && row.until<=now)record(who,field,name,'已解除','持续时间结束');
   if(!Number.isFinite(value))continue;
   if(field==='伤势' && value>0 && value<=100){

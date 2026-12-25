@@ -1,4 +1,4 @@
-import {severity} from './condition.js';
+import {severity,critical} from './condition.js';
 // Index the selected branch in memory. Do not write timestamps into old receipts.
 const floors=new WeakMap();
 export function markChange(row,floor) {
@@ -10,7 +10,7 @@ export const changedAt=row=>floors.get(row)??0;
 // A ledger can contain old scene summaries under "状态". Keep them available in
 // the ledger without repeating them as live directions to either model.
 export function promptRow(row,state,text='') {
-    if(row.until!=null || row.editId)return true;
+    if(row.until!=null || row.editId || critical(row))return true;
     const name=String(row.name??''),value=String(row.value??'');
     const mentioned=name.length>=2 && !/^(状态|现状|当前状态)$/.test(name) && text.includes(name);
     const floor=changedAt(row);
