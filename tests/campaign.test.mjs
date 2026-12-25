@@ -168,6 +168,8 @@ test('default RPG uses only the main reply, rejects missing or conflicting recor
   assert.match(reportText(disputed),/主楼已注入 \d+ 颗/);
   assert.ok(!/未用 \d+ 颗/.test(reportText(disputed)));
   assert.match(turn.campaignIssue.reason,/核对不符/);assert.equal(ctx.chat[1].mes,'保留这句。');assert.equal(turn.campaign,undefined);
+  assert.equal(turn.campaignIssue.receipt.swipe,1);
+  assert.deepEqual(JSON.parse(turn.campaignIssue.receipt.record).expected,[!expected]);
   await generate('swipe');
   receive('检查了笔迹。'+marker(plan),'swipe');
   assert.equal(ctx.chat[1].swipe_info[1].extra.larreDiceReports.plus.settled,true);

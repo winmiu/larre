@@ -1,6 +1,6 @@
 import {timeRule} from './story-clock.js';
 import {boundaryPrompt} from './world-boundary.js';
-import {negotiationCheck} from './negotiation.js';
+import {negotiationCheck,negotiationGoal} from './negotiation.js';
 import {contestRule, guidance, refereeNote} from './house-rules.js';
 import {fieldPage, pages} from './rpg-sheets.js';
 import {allowedDice} from './rpg-rules.js';
@@ -186,7 +186,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         preview?.social?'本机预判：'+preview.name+'，'+preview.total+'对'+preview.dc+'，'+(preview.success?'成功':'失败')+'。仅此项用{"use":1}，不等于让步。':
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
-            ' 免检用skip写原因。'
+            (preview?.negotiation?' use、checks、skip三选一，另附时间和变化。':' 免检用skip写原因。')
     ];
     return lines.filter(Boolean).join('\n');
 }
@@ -207,12 +207,42 @@ function normalizeCheck(c,scope,i) {
         basis:c.basis||[attribute,c.skill].filter(Boolean).join('、')||'按本楼目标与难度'};
 }
 
+// The narrator may fill out the long form alongside the shorthand. Keep
+// supplied positions intact: conditions and expected outcomes refer to them.
+function negotiationReceipt(plan,preview){
+    if(preview?.kind!=='opposed' || preview.goal!==negotiationGoal({actor:preview.who,other:preview.opponent}))return plan;
+    if(![1,'1',true].includes(plan.use))return plan;
+    const normalized={...plan};
+    if(normalized.checks!=null && !Array.isArray(normalized.checks))throw Error('谈判回执中的 checks 应为列表');
+    if(normalized.checks?.length){
+        if(normalized.goal || normalized.skip)throw Error('谈判回执有多套冲突的检定条件，未合并');
+        delete normalized.use;
+        return normalized;
+    }
+    delete normalized.checks;
+    if(normalized.goal || normalized.skip){
+        delete normalized.use;
+        return normalized;
+    }
+    // A repeated difficulty cannot replace the opponent's actual die.
+    delete normalized.dc;
+    normalized.use=1;
+    if(Array.isArray(normalized.expected) && normalized.expected.length===0)delete normalized.expected;
+    if(normalized.expected!==undefined && !Array.isArray(normalized.expected))normalized.expected=[normalized.expected];
+    return normalized;
+}
+
 export function readPlan(raw,scope,preview) {
     let plan=typeof raw==='string'?JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi,'')):raw;
     if(!plan || Array.isArray(plan) || typeof plan!=='object')throw Error('需要一条结算对象');
     if (plan.use!==undefined) {
-        if(!preview || plan.use!==1 || plan.checks!==undefined || plan.goal || plan.dc!==undefined || plan.skip)
-            throw Error('无法沿用首项预判，请单独确认或给出完整检定');
+        if(!preview)throw Error('无法沿用首项预判，本楼没有可用预判');
+        plan=negotiationReceipt(plan,preview);
+    }
+    if(plan.use!==undefined){
+        if(plan.use!==1)throw Error('无法沿用首项预判，use 应为数字 1');
+        const extra=['checks','goal','dc','skip'].filter(k=>plan[k]!==undefined);
+        if(extra.length)throw Error('无法沿用首项预判，use 与 '+extra.join('、')+' 同时出现，请单独确认或给出完整检定');
         plan={...plan,checks:[preview]};
     }
     if (plan.goal && !Object.hasOwn(plan,'checks')) {

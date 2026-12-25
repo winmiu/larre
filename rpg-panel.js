@@ -150,12 +150,14 @@ export function setupCampaignPanel(root, handlers) {
         recover.disabled=true;
         try{
             if(!context.saveChat)throw Error('酒馆未提供保存接口，未补记。');
+            const contest=recoverable(context,turn(),profile())?.item.contest??'';
+            if(contest!==recover.dataset.contest)throw Error('本楼记录发生变化，请重新核对。');
             recoverFloor(context,turn(),profile());
             render();
             context.updateMessageBlock?.(context.chat.length-1,reply);
             try{await context.saveChat();}
             catch{throw Error('已在页面补记，但酒馆保存失败，请检查连接。');}
-            if(ctx().chat.at(-1)===reply)status.textContent='已按原记录补记，未重掷。';
+            if(ctx().chat.at(-1)===reply)status.textContent=contest?'仅补判谈判，未重掷，未补时间和物品。':'已按原记录补记，未重掷。';
         }catch(e){if(ctx().chat.at(-1)===reply)status.textContent=e instanceof SyntaxError?'原记录 JSON 不完整，未补记。':e.message;}
         finally{recover.disabled=false;}
     });
@@ -255,9 +257,13 @@ export function setupCampaignPanel(root, handlers) {
         const campaign = floor?.campaign;
         const player = context.chat[playerIndex(context)];
         if(report?.reason) {
-            recover.hidden=locked || !recoverable(context,floor,p);
+            const repair=!locked && recoverable(context,floor,p);
+            recover.hidden=!repair;
+            recover.dataset.contest=repair?.item?.contest??'';
+            recover.textContent=repair?.item?.contest?'仅补判谈判':'按原记录补记本楼';
             outcomes.replaceChildren(...(report.rolls??[]).map(rollCard));
-            last.textContent=recover.hidden?'本楼未记账 · '+report.reason+'。用骰情况见「骰子统计」。':'本楼未记账 · 找到与本楼匹配的隐藏记录，可以按原记录补记。';
+            last.textContent=repair?.item?.contest?'旧版回执已丢失。仅按首项复算，'+repair.item.contest+'。确认是本楼首项再补判，不补其他变化。':
+                '本楼未记账 · '+report.reason+'。'+(recover.hidden?'用骰情况见「骰子统计」。':'已保留本楼回执，可按原骰序尝试补记。');
             return;
         }
         if (!campaign || !report || !scope.matches(campaign) || campaign.text !== stringHash(String(player?.mes ?? '')) || campaign.base !== stateBefore(context).head) {

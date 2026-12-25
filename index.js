@@ -454,6 +454,11 @@ function receiveInline(ctx, msg, id, pending) {
             if (!ctx.chatMetadata) persist();
         }
         turn.campaignIssue = {text, base:inline.state.head, body:stringHash(msg.mes), scope:inline.scope.key, reason};
+        // Keep one bounded, floor-specific copy off the chat text for explicit
+        // recovery. Do not preserve foreign, duplicated or incomplete records.
+        if(item?.record && item.record.length<=12000 && msg.mes.trim() && !/<!--\s*LR/.test(msg.mes) && !inline.enrollment){
+            turn.campaignIssue.receipt={token:turn.token,swipe:msg.swipe_id??0,record:item.record};
+        }
         Object.assign(pending.report,{reason,partial:!!error.checked,counts:error.checked,rolls:error.checkedRolls});
         log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
     }
@@ -713,7 +718,10 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             log(label+' · 随主楼生成，'+prompt.length+' 字符，额外模型请求 0 次。'+(inline.hints.cue?'已提示留意'+inline.hints.cue+'相关行动。':''));
             const stats=statHint(inline.state,inline.hints.text);
             if(stats)log('本楼判定已带入 · '+stats);
-            if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
+            if(inline.preview?.negotiation){
+                const r=inline.preview;
+                log('首项谈判预判 · '+r.who+' '+r.total+' 对 '+r.other+' '+r.dc+'，'+(r.success?'接受条件':'未谈妥')+'。仅谈判实际发生且为首项时沿用，不含第三方执行。');
+            }else if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
             return;
         }
         if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}

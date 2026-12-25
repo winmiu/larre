@@ -4,6 +4,8 @@ import {prepareInline,settleInline,prepareCampaign,confirmCampaign,narration} fr
 import {boundaryFor,withNegotiation,checkBoundary} from '../world-boundary.js';
 import {classicForecast,confirmClassic} from '../story-turn.js';
 import {savedCheck} from '../scene-check.js';
+import {recoverable,recoverFloor} from '../recover.js';
+import {stringHash} from '../reply-audit.js';
 
 const profile={rpgMode:'plus',rpgPages:['profile','storage','party']};
 const prior='<content>天刚亮。</content><status_panel>[甲老板算计计划|到商会会见方青施压，随后回家]</status_panel>';
@@ -123,4 +125,57 @@ test('a port scene gives a scoped warning and an eavesdropper keeps their separa
     const planned={checks:[{goal:'能否谈妥',who:'甲老板',opponent:'方青'}]};
     assert.equal(inline(scene(),planned,'只有一封邀请函。').receipt.rolls.length,0);
     assert.equal(inline(scene(),planned).receipt.rolls.length,1);
+});
+
+test('mixed negotiation confirmations keep the real duel, not an extra roll or a solo dc',()=>{
+    const body='方青提出合同条款，要求对方匀出两成仓位。方青签了名字，船东调配还要等审批。';
+    const explicit={goal:'谈判',who:'甲老板',opponent:'方青',kind:'opposed'};
+    for(const answer of [{use:1,checks:[]},{use:'1',expected:true},{use:true,dc:99},
+        {use:1,skip:'玩家没有参加'},{use:1,checks:[explicit]},{use:1,...explicit}]){
+        const {receipt:r}=inline(scene(),{...answer,seconds:80,effects:[['物品','雨伞',1]]},body,makeTurn([17,10]));
+        assert.deepEqual(r.rolls.map(x=>[x.who,x.other,x.total,x.dc,x.success]),[['甲老板','方青',17,10,true]]);
+        assert.match(r.notes.join(''),/船方调配/);
+        assert.deepEqual(r.counts.used,{20:2});
+        assert.equal(r.seconds,80);
+        assert.equal(r.changes[0].name,'雨伞');
+    }
+    assert.throws(()=>inline(scene(),{use:1,checks:[explicit],skip:'略'}),/冲突/);
+    assert.throws(()=>inline(scene(),{use:2}),/数字 1/);
+});
+
+function broken(){
+    const ctx=scene(),t=makeTurn([17,10]);
+    const f=prepareInline(ctx,t,profile,()=>.4);
+    const reason='无法沿用首项预判，请单独确认或给出完整检定';
+    t.campaignIssue={text:f.text,base:f.state.head,body:stringHash(exchange),scope:f.scope.key,reason};
+    const report={reason,body:t.campaignIssue.body,supply:{source:'inline',confirmed:true},token:t.token};
+    ctx.chat.push({mes:exchange,swipe_id:0,extra:{larreDiceReports:{plus:report}}});
+    return {ctx,t,report};
+}
+
+test('manual reconstruction of a lost legacy negotiation uses the original two dice exactly once',()=>{
+    const {ctx,t,report}=broken(),faces=JSON.stringify(t.campaignDice);
+    report.partial=true;assert.equal(recoverable(ctx,t,profile),null);report.partial=false;
+    ctx.chat.at(-1).mes+='x';assert.equal(recoverable(ctx,t,profile),null);ctx.chat.at(-1).mes=exchange;
+    assert.match(recoverable(ctx,t,profile).item.contest,/17 对 方青 10/);
+    const restored=recoverFloor(ctx,t,profile);
+    assert.deepEqual(restored.counts.used,{20:2});
+    assert.equal(restored.rolls[0].success,true);
+    assert.equal(restored.seconds,0);
+    assert.equal(restored.changes.length,0);
+    assert.equal(ctx.chat.at(-1).mes,exchange);
+    assert.equal(JSON.stringify(t.campaignDice),faces);
+    assert.equal(recoverable(ctx,t,profile),null);
+});
+
+test('a saved receipt can be replayed only on the matching swipe and floor',()=>{
+    const {ctx,t}=broken();
+    t.campaignIssue.receipt={record:'{"use":1,"checks":[],"seconds":45}',swipe:0,token:t.token};
+    ctx.chat.at(-1).swipe_id=1;
+    assert.equal(recoverable(ctx,t,profile),null);
+    ctx.chat.at(-1).swipe_id=0;
+    const restored=recoverFloor(ctx,t,profile);
+    assert.equal(restored.seconds,45);
+    assert.equal(restored.rolls.length,1);
+    assert.equal(t.campaignIssue,undefined);
 });
