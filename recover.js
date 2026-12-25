@@ -28,9 +28,10 @@ function legacyContest(ctx,floor,profile,msg,report){
 export function recoverable(ctx,floor,profile){
     const issue=floor?.campaignIssue,msg=ctx.chat.at(-1);
     if(!issue || floor.campaign || !msg || msg.is_user || msg.is_system || profile?.rpgMode!=='plus')return null;
-    const id=msg.swipe_id??0,extra=msg.swipe_info?.[id]?.extra??msg.extra;
-    const report=extra?.larreDiceReports?.plus;
-    if(extra?.[RECEIPT] || report?.token!==floor.token || report.supply?.source!=='inline' || report.settled)return null;
+    const id=msg.swipe_id??0,extra=msg.swipe_info?.[id]?.extra;
+    const report=extra?.larreDiceReports?.plus??msg.extra?.larreDiceReports?.plus;
+    if(extra?.[RECEIPT] || msg.extra?.[RECEIPT]?.body===issue.body ||
+        report?.token!==floor.token || report.supply?.source!=='inline' || report.settled)return null;
     if(!campaignScope(profile).matches(issue) || issue.body!==stringHash(msg.mes) ||
        issue.text!==stringHash(ctx.chat[playerIndex(ctx)]?.mes??'') || stateBefore(ctx).head!==issue.base)return null;
     const saved=issue.receipt;

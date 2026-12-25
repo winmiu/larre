@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareInline,settleInline,prepareCampaign,confirmCampaign,narration} from '../rpg-host.js';
+import {prepareInline,readInlinePlan,settleInline,prepareCampaign,confirmCampaign,narration} from '../rpg-host.js';
 import {boundaryFor,withNegotiation,checkBoundary} from '../world-boundary.js';
 import {classicForecast,confirmClassic} from '../story-turn.js';
 import {savedCheck} from '../scene-check.js';
@@ -178,4 +178,52 @@ test('a saved receipt can be replayed only on the matching swipe and floor',()=>
     assert.equal(restored.seconds,45);
     assert.equal(restored.rolls.length,1);
     assert.equal(t.campaignIssue,undefined);
+});
+
+const payment='方青拿出支票簿，签下自己的姓名。顾先生接过支票，当场收好。';
+const echo={kind:'opposed',who:'甲老板',d20:17,oppD20:10,pass:true};
+const reported={checks:[echo],seconds:5400,date:'星历三年',clock:'20:30',effects:[
+    ['物品','支票','+1','甲老板'],['关系','方青','已约定撤回申请','甲老板'],
+]};
+test('the live parser and manual recovery verify a terse opposed roll and keep the other fields',()=>{
+    const {ctx,t,report}=broken(),msg=ctx.chat.at(-1);
+    const raw=JSON.stringify(reported);
+    msg.mes=payment;msg.swipe_info=[{extra:{}}];
+    report.body=t.campaignIssue.body=stringHash(payment);
+    report.reason=t.campaignIssue.reason='第1项检定缺少目标 goal';
+    t.campaignIssue.receipt={token:t.token,swipe:0,record:raw};
+    const dice=JSON.stringify(t.campaignDice);
+    const copy=structuredClone(t),frame=prepareInline(ctx,copy,profile,()=>assert.fail('redraw'));
+    const plan=readInlinePlan(raw,frame,payment);
+    const live=settleInline(copy,frame,plan,true,payment);
+    const restored=recoverFloor(ctx,t,profile);
+    for(const r of [live,restored]){
+        assert.deepEqual(r.rolls.map(x=>[x.who,x.other,x.total,x.dc,x.success]),[['甲老板','方青',17,10,true]]);
+        assert.deepEqual(r.counts.used,{20:2});
+        assert.equal(r.seconds,5400);
+        assert.equal(r.clock,'20:30');
+        assert.deepEqual(r.changes.map(e=>[e.name,e.value]),[['支票',1],['方青','已约定撤回申请']]);
+        assert.match(r.notes.join(''),/回执缺少目标/);
+    }
+    assert.equal(msg.mes,payment);
+    assert.equal(JSON.stringify(t.campaignDice),dice);
+    assert.throws(()=>recoverFloor(ctx,t,profile),/不匹配/);
+    assert.equal(recoverable(ctx,t,profile),null);
+});
+test('ambiguous echoes cannot unlock an unconfirmed meeting or invent a target',()=>{
+    const t=makeTurn([17,10]),frame=prepareInline(scene(),t,profile,()=>.5);
+    const read=(check,body=payment,extras={})=>readInlinePlan({checks:[{...echo,...check}],...extras},frame,body);
+    for(const change of [{who:'丙老板'},{opponent:'李先生'},{d20:12},{oppD20:9},{oppD20:null},{when:2},{kind:'save'}])
+        assert.throws(()=>read(change),/目标/);
+    for(const body of ['只有一封请柬。','<think>'+payment+'</think>天亮了。','方青打算签下支票，明天再见。',
+        '甲老板和方青见了面，没有签署协议。','林先生递出支票。周先生接过支票。'])
+        assert.throws(()=>read({},body),/正文未确认/);
+    assert.throws(()=>read({},payment,{checks:[echo,echo]}),/目标/);
+    assert.equal(settleInline(t,frame,'{"use":1}',false,payment).rolls.length,1);
+});
+test('a model pass flag does not override the two dice or cause another check',()=>{
+    const {receipt}=inline(scene(),{checks:[{...echo,d20:3,oppD20:18}]},exchange,makeTurn([3,18]));
+    assert.deepEqual(receipt.rolls.map(r=>r.success),[false]);
+    assert.match(receipt.notes.join(''),/所报结果不符/);
+    assert.deepEqual(receipt.counts.used,{20:2});
 });

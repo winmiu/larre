@@ -1,9 +1,8 @@
 import {cardMeters,visibleState} from './scene-data.js';
 import {opposedCheck} from './world-boundary.js';
-import {rpgScene,limitedCheck,concession,limits} from './rpg-scene.js';
+import {rpgScene,limitedCheck,concession,limits,actualNegotiation} from './rpg-scene.js';
 import {guardTerms,reviewBargain} from './rpg-terms.js';
-import {withNegotiation} from './negotiation.js';
-import {campaignInstructions, diceNeeded, readPlan, sceneHints, resolveNames} from './rpg-input.js';
+import {campaignInstructions, diceNeeded, parsePlan, readPlan, sceneHints, resolveNames} from './rpg-input.js';
 import {campaignScope} from './rpg-scope.js';
 import {floorDice} from './scene-check.js';
 import {describeTurn, settle, stateBefore, playerIndex} from './rpg-engine.js';
@@ -109,7 +108,7 @@ export function confirmCampaign(c,scene,body){
     if(!roll)return c;
     const next={...c};
     delete next.conditional;
-    const actual=withNegotiation(scene,body);
+    const actual=actualNegotiation(scene,body);
     const match=actual.cases.find(p=>p.negotiation && !p.pending && p.actor===roll.who && p.other===roll.other);
     if(!match)return next;
     next.rolls=[roll];
@@ -254,10 +253,37 @@ function resolve(turn,frame,plan,source,keepChecks) {
     }
 }
 
+// A local marker only. No key in a model's JSON can authorize reconstruction.
+const echo=Symbol('verified opposed dice');
+export function readInlinePlan(raw,frame,body){
+    const input=parsePlan(raw), {proposal,preview,scope}=frame;
+    const c=Array.isArray(input.checks) && input.checks.length===1?input.checks[0]:null;
+    if(!preview?.negotiation || !proposal || !c || c.kind!=='opposed' || c.goal || c.target ||
+        c.when!=null || input.skip || input.goal || input.use!=null && ![1,'1',true].includes(input.use))
+        return readPlan(input,scope,proposal);
+    const pair=frame.boundary.cases.filter(p=>p.kind==='opposed');
+    if(pair.length!==1 || !pair[0].negotiation || c.who!==proposal.who ||
+        c.opponent!=null && c.opponent!==proposal.opponent || c.other!=null && c.other!==proposal.opponent)
+        throw Error('检定缺少目标，未能唯一核对谈判双方');
+    const dice=frame.dice?.[20];
+    const matches=(face,value)=>Number.isInteger(face) && (value===face || value===String(face));
+    const other=[c.oppD20,c.opponentD20].filter(v=>v!=null);
+    if(!matches(dice?.[0],c.d20) || !other.length || !other.every(v=>matches(dice?.[1],v)))
+        throw Error('检定缺少目标，回传的双方骰点与原骰序不符或不完整');
+    const actual=actualNegotiation(frame.boundary,body,c.who);
+    if(!actual.cases.some(p=>p.negotiation && !p.pending && p.actor===proposal.who && p.other===proposal.opponent))
+        throw Error('检定缺少目标，正文未确认预判中的双方实际交涉');
+    const check={...c,...proposal,success:c.success??c.pass};
+    const plan=readPlan({...input,checks:[check]},scope,proposal);
+    plan[echo]=actual;
+    return plan;
+}
+
 export function settleInline(turn,frame,record,keepChecks=false,body) {
-    let plan=typeof record==='string'?readPlan(record,frame.scope,frame.proposal):record;
+    let plan=typeof record==='string'?readInlinePlan(record,frame,body):record;
     const pending=frame.boundary?.cases.find(c=>c.pending && c.negotiation);
-    const boundary=withNegotiation(frame.boundary,body);
+    const link=frame.preview?.negotiation && plan.use===1?frame.proposal.who:undefined;
+    const boundary=plan[echo]??actualNegotiation(frame.boundary,body,link);
     if(pending && typeof body==='string' &&
         !boundary.cases.some(c=>c.negotiation && c.actor===pending.actor && c.other===pending.other)){
         plan=deferMeeting(plan,frame.boundary);
@@ -275,6 +301,7 @@ export function settleInline(turn,frame,record,keepChecks=false,body) {
         return face;
     };
     const receipt=resolve(turn,frame,plan,{rollDie},keepChecks);
+    if(plan[echo])receipt.notes.push('回执缺少目标，已核对谈判双方、正文和原骰点，按首项预判补全。');
     const warning=reviewBargain(receipt.rolls,body);
     if(warning)receipt.notes.push('正文待核 · '+warning+'。');
     return receipt;
@@ -283,7 +310,7 @@ export function settleInline(turn,frame,record,keepChecks=false,body) {
 export function narration(c) {
     const clock=c.seconds && c.rolls.length?'经过 '+c.seconds+' 秒。':'';
     const roll=c.conditional;
-    const visible={...c,notes:c.ledgerIssue?[]:roll?c.notes.filter(n=>!n.startsWith('免检')):c.notes.filter(n=>!n.startsWith('正文待核'))};
+    const visible={...c,notes:c.ledgerIssue?[]:roll?c.notes.filter(n=>!n.startsWith('免检')):c.notes.filter(n=>!n.startsWith('正文待核')&&!n.startsWith('回执缺少目标'))};
     const bargain=c.rolls.find(r=>r.negotiation);
     if(bargain && !visible.notes.some(n=>n.includes(limits)))visible.notes=[...visible.notes,concession(bargain)+'。'+limits+'。'];
     const cue=roll?'若本楼实际写到'+roll.name+'，'+roll.total+'对'+roll.dc+'，'+concession(roll)+'。'+limits+(roll.context?'。'+roll.context:'')+'。未发生则略。':'';

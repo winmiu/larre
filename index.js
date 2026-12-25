@@ -17,8 +17,7 @@ import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry } from './floating-entry.js';
 import {selectedPages} from './rpg-sheets.js';
-import { prepareCampaign, prepareInline, settleInline, narration, confirmCampaign } from './rpg-host.js';
-import {readPlan} from './rpg-input.js';
+import { prepareCampaign, prepareInline, readInlinePlan, settleInline, narration, confirmCampaign } from './rpg-host.js';
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
@@ -433,7 +432,7 @@ function receiveInline(ctx, msg, id, pending) {
         if (!item) throw Error(/<!--\s*LR/.test(msg.mes)?'结算标记格式不完整或楼层编号不符':'正文缺少本楼结算标记');
         if (!msg.mes.trim()) throw Error('结算记录存在，但正文为空');
         if (/<!--\s*LR(?:-|[a-f0-9]{16})/.test(msg.mes)) throw Error('本次回复含多条结算记录');
-        const record = readPlan(item.record,inline.scope,inline.proposal);
+        const record = readInlinePlan(item.record,inline,msg.mes);
         if (inline.enrollment) {
             const profile = profileFor(initSettings(),pending.key);
             const dossier = confirmDossier(ctx,profile,inline.enrollment,record.dossier,inline.scope,inline.known);
@@ -463,7 +462,7 @@ function receiveInline(ctx, msg, id, pending) {
             turn.campaignIssue.receipt={token:turn.token,swipe:msg.swipe_id??0,record:item.record};
         }
         Object.assign(pending.report,{reason,partial:!!error.checked,counts:error.checked,rolls:error.checkedRolls});
-        log('本楼未记账：' + reason + '。正文保留，可手动重新生成。','notice');
+        log('本楼未记账：'+reason+'。正文保留，'+(turn.campaignIssue.receipt?'原回执已存，可在「本楼结算」尝试补记。':'可手动重新生成。'),'notice');
     }
     saveDiceReport(msg,pending.report,pending.personality);
     if (item) ctx.updateMessageBlock?.(id, msg);

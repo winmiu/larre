@@ -186,7 +186,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         preview?.social?'本机预判：'+preview.name+'，'+preview.total+'对'+preview.dc+'，'+(preview.success?'成功':'失败')+'。仅此项用{"use":1}，不等于让步。':
         preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
-            (preview?.negotiation?' use、checks、skip三选一，另附时间和变化。':' 免检用skip写原因。')
+            (preview?.negotiation?' 沿用填use:1，不抄骰点；改判用checks写goal，免检用skip。附时间和变化。':' 免检用skip写原因。')
     ];
     return lines.filter(Boolean).join('\n');
 }
@@ -232,9 +232,13 @@ function negotiationReceipt(plan,preview){
     return normalized;
 }
 
-export function readPlan(raw,scope,preview) {
-    let plan=typeof raw==='string'?JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi,'')):raw;
+export function parsePlan(raw) {
+    const plan=typeof raw==='string'?JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi,'')):raw;
     if(!plan || Array.isArray(plan) || typeof plan!=='object')throw Error('需要一条结算对象');
+    return plan;
+}
+export function readPlan(raw,scope,preview) {
+    let plan=parsePlan(raw);
     if (plan.use!==undefined) {
         if(!preview)throw Error('无法沿用首项预判，本楼没有可用预判');
         plan=negotiationReceipt(plan,preview);

@@ -1,5 +1,5 @@
 import {boundaryFor,boundaryPrompt,rememberBoundaries} from './world-boundary.js';
-import {negotiationCheck,visibleBody,startNegotiation} from './negotiation.js';
+import {negotiationCheck,visibleBody,startNegotiation,withNegotiation} from './negotiation.js';
 import {collectRpgFacts,copyPrinciples,scenePrinciple} from './scene-principles.js';
 import {collectLeverage,leverageFor,participants} from './rpg-leverage.js';
 
@@ -49,6 +49,26 @@ export function rpgScene(ctx,index,player){
 }
 
 export const limitedGoal=p=>p.actor+'与'+p.other+'谈判争取一项有限让步';
+
+// An announced meeting is not a deal. A participant may be addressed by a
+// title in the plan and by a personal name in the story. In that case require
+// the named counterpart, an exchange in visible prose and a separate link to
+// the initiating actor. Re-run the normal third-party checks on confirmation.
+export function actualNegotiation(scene,body,linkedActor){
+    const actual=withNegotiation(scene,body);
+    const pair=scene?.cases.find(p=>p.pending && p.negotiation);
+    if(!pair || !body || actual.cases.some(p=>p.negotiation))return actual;
+    const lines=visibleBody(body).split(/[。！？；\n]/).filter(line=>
+        !/如果|假如|打算|计划|准备|将要|即将|听说|回忆|昨天|上次|未曾|尚未|还没|没有|并未|取消|拒绝赴约|没去|假装|声称/.test(line));
+    const visible=lines.join('\n');
+    if(!visible.includes(pair.other) || (linkedActor!==pair.actor && !visible.includes(pair.actor)))return actual;
+    const action=/开价|要价|还价|讨价|报价|付清|签(?:下|署|发|字|名)|落笔|盖章|成交|拒签|拒绝.{0,8}条件|写下.{0,12}数字|递出|交出|接过/;
+    const terms=/条件|交易|价钱|报价|价码|交换|换取|换我|让利|条款|合同|协议|支票|定金|押金|赔款|抵押|报酬|赎金/;
+    const result=/谈妥|谈崩|谈不拢|交易达成|成交|拒签|达成一致|签下|签署|盖章|(?:接过|收下|交付|交出).{0,8}(?:支票|定金|押金|契约|报酬|赎金)/;
+    if(!lines.some(line=>line.includes(pair.other) && action.test(line) && terms.test(line)) ||
+        !lines.some(line=>result.test(line) && !/没能|未能|不肯|未签|拒不|没谈|未谈/.test(line)))return actual;
+    return withNegotiation({...scene,cases:scene.cases.map(p=>p===pair?{...p,pending:false}:p)},body);
+}
 export const limitedCheck=p=>({...negotiationCheck(p),goal:limitedGoal(p)});
 export function concession(roll){
     if(!roll.success)return '谈判失败，不得变相签约';
