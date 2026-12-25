@@ -227,13 +227,18 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if(entries.length)detail.append(reference);
         filterRows();
     }
-    async function sync(force=false) {
-        const ctx = getContext(), nextKey = getKey();
-        const selected=getPages(), selection=selected.join(',');
+    let loading,booksDirty=true;
+    function sync(force=false) {
+        const ctx=getContext(),selection=getPages();
+        if(!force && !stale && getKey()===key && loadedCard===ctx?.characters?.[ctx.characterId] &&
+            loadedSelection===selection.join(','))return pending?loading:undefined;
+        return loading=load(ctx,selection,force);
+    }
+    async function load(ctx,selected,force) {
+        const nextKey = getKey(), selection=selected.join(',');
         const card=ctx?.characters?.[ctx.characterId];
-        if (!force && nextKey === key && card===loadedCard && selection === loadedSelection && !stale) return;
         loadedSelection=selection;
-        stale=false;
+        stale=false;booksDirty=false;
         const serial = ++revision;
         if (nextKey !== key || card!==loadedCard) { active = null; filter.value=''; records = []; tables = new Map(); }
         loadedCard=card;
@@ -245,7 +250,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             const result = await currentTables(ctx,selected);
             if (serial !== revision || getKey()!==key) return;
             const current=getContext();
-            if(current?.characters?.[current.characterId]!==card){stale=true;return;}
+            if(current?.characters?.[current.characterId]!==card){stale=booksDirty=true;return;}
             if(result.cast)rememberCast(ctx,result.cast);
             if(result.boundaries)rememberRpgScene(ctx,result.boundaries);
             tables = result.tables; partial = result.partial;
@@ -264,9 +269,16 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});
-    function invalidate() {
+    function invalidate(world=false) {
+        if(world)booksDirty=true;
         stale=true;
         if(root.querySelector('.lr-shell').open) refresh();
     }
-    return {refresh,invalidate};
+    function ready(){
+        const ctx=getContext();
+        if(booksDirty || getKey()!==key || loadedCard!==ctx?.characters?.[ctx.characterId] ||
+            loadedSelection!==getPages().join(','))return sync();
+        return pending?loading:undefined;
+    }
+    return {refresh,invalidate,ready};
 }

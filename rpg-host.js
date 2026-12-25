@@ -11,6 +11,7 @@ import {requestJudgeText} from './profile-judge.js';
 import {dossierFor, dossierPrompt, knownScores,playerName} from './rpg-dossier.js';
 import {characterState,statHint} from './character-stats.js';
 import {normalizeEffect,elapsedFrom,isCurrent,conditionText} from './condition.js';
+import {promptRow,changedAt} from './ledger-age.js';
 
 function clip(v,n=550){return typeof v==='string'?v.trim().slice(0,n):'';}
 export function cardFields(ctx){
@@ -125,9 +126,9 @@ export function confirmCampaign(c,scene,body){
 
 function campaignReceipt(turn,state,text,outcome,scope) {
     const visible={...outcome,rolls:outcome.rolls.filter(r=>!r.outOfScope)};
-    const ongoing=Object.values(state.entries).filter(e=>['伤势','流血','疼痛','状态'].includes(e.field) && isCurrent(e)
+    const ongoing=Object.values(state.entries).filter(e=>['伤势','流血','疼痛','状态'].includes(e.field) && isCurrent(e) && promptRow(e,state)
         && !outcome.changes.some(c=>c.who===e.who && c.field===e.field && c.name===e.name));
-    if(ongoing.length)visible.ongoing=ongoing.sort((a,b)=>Number(b.field==='伤势')-Number(a.field==='伤势'))
+    if(ongoing.length)visible.ongoing=ongoing.sort((a,b)=>Number(b.field==='伤势')-Number(a.field==='伤势')||changedAt(b)-changedAt(a))
         .slice(0,6).map(e=>[e.who,e.field,e.name,conditionText(e)].join('·')).join('，').slice(0,220);
     return {...visible,id:stringHash(JSON.stringify([turn.token,state.head,text,scope.key,visible])),base:state.head,text,scope:scope.key};
 }

@@ -1,6 +1,7 @@
 import {traitRates,setRate,checkText} from './trait-check.js';
-import {castFor,isScenario} from './cast.js';
+import {castFor,isScenario,localNames} from './cast.js';
 import {cardMeters,mainName,named} from './scene-data.js';
+import {stringHash} from './reply-audit.js';
 
 function clean(value){
     if(Array.isArray(value))value=value.filter(v=>typeof v==='string').slice(0,12).join('、');
@@ -22,12 +23,54 @@ export function storyQuote(text,quote){
     const body=clean.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i)?.[1]??clean;
     return body.replace(/<[^>]*>/g,'').includes(quote)?quote:'';
 }
-function selected(msg){
+function selectedExtra(msg,strict=false){
     const id=msg.swipe_id??0;
     const info=msg.swipe_info?.[id];
-    const extra=info?.extra??(id===0?msg.extra:null);
-    const rec=extra?.larrePersonality;
+    if(strict && (msg.swipes?.length>1 || msg.swipe_info?.length>1))return info?.extra;
+    return info?.extra??(id===0?msg.extra:null);
+}
+function selected(msg,strict=false){
+    const rec=selectedExtra(msg,strict)?.larrePersonality;
     return typeof rec?.who==='string' && rec.who?rec:null;
+}
+
+// The player owns the draw, but a decision and its quote belong to one reply.
+// Never reuse the last-generated swipe's status when displaying a different one.
+export function rpgTraitView(ctx,who){
+    const chat=ctx.chat??[],i=chat.findLastIndex(m=>m?.is_user);
+    const player=chat[i],floor=player?.extra?.larreDiceFloorV2;
+    if(!floor?.token)return {};
+    const text=String(player.mes??''),signature=stringHash(text.trim());
+    const fits=r=>r?.token===floor.token && r.signature===signature;
+    const skip=fits(floor.rpgTraitSkip)?floor.rpgTraitSkip:null;
+    const decision=fits(floor.rpgTrait)?floor.rpgTrait:fits(floor.traitDecision)?floor.traitDecision:null;
+    const reply=chat[i+1];
+    const run=floor.diceReports?.plus;
+    const reported=r=>r && (!r.token || r.token===floor.token) && (!r.text || r.text===stringHash(text));
+    const missing='本楼未记录性格检定';
+    if(!reply){
+        if(skip?.reason)return {status:'本楼跳过 · '+skip.reason};
+        if(decision?.result?.who)return {status:'本楼预判对象 · '+decision.result.who+'，等待回复'};
+        return reported(run)?{status:missing}:{};
+    }
+    if(reply.is_user || reply.is_system || chat.slice(i+2).some(m=>!m.is_system))return {};
+    const extra=selectedExtra(reply,true),report=extra?.larreDiceReports?.plus;
+    const row=selected(reply,true);
+    if(report && (!reported(report) || report.body && report.body!==stringHash(String(reply.mes??''))))
+        return {status:'本楼记录与所选回复不符，暂不展示',ignore:i+2};
+    if(row?.check && (report || row.rpgEvidence || decision?.result?.who===row.who)){
+        if(row.who!==who)return {status:'本楼记录属于「'+row.who+'」'};
+        const state={floor:i+2};
+        const prior=decision?.result?.who===who && decision.result.prior;
+        const prev=chat[i-1],source=prev && !prev.is_user && !prev.is_system && selected(prev,true);
+        if(prior && source?.who===who && source.rpgEvidence && source.intent===prior &&
+            storyQuote(prev.mes,source.quote) && row.intent===prior && storyQuote(reply.mes,row.quote))
+            state.status='本楼延续 #'+i+' 的决定 · '+prior;
+        return state;
+    }
+    if(skip?.reason)return {status:'本楼跳过 · '+skip.reason};
+    if(reported(run)||report||decision)return {status:missing};
+    return {};
 }
 
 // Only the selected swipe before the current player turn can carry a decision.
@@ -66,7 +109,7 @@ export function personalityRecord(ctx,facts,hint){
     return row;
 }
 
-export function personalityList(ctx){
+export function personalityList(ctx,rpg=false){
     const facts=cardMeters(ctx,-1),main=mainName(ctx);
     const people=new Map();
     function get(who){
@@ -78,13 +121,14 @@ export function personalityList(ctx){
     const recent=(ctx.chat??[]).slice(-24).filter(m=>!m.is_system).map(m=>m.mes??'').join('\n');
     for(const [who,entry] of castFor(ctx)){
         if(named(who) && (who===main || facts.actors.get(who)?.present===true ||
-            [who,...entry.aliases].some(name=>recent.includes(name))))get(who).book=entry.traits;
+            [who,...entry.aliases,...(rpg?localNames(entry):[])].some(name=>recent.includes(name))))get(who).book=entry.traits;
     }
     for(const [who,a] of facts.actors)if(a.present===true && named(who) && clean(a.traits))get(who);
     for(const [i,msg] of (ctx.chat??[]).entries()){
         if(!msg || msg.is_user || msg.is_system)continue;
-        const record=selected(msg);
+        const record=selected(msg,rpg);
         if(!record || (scenario && record.who===main))continue;
+        if(rpg && !record.check && !record.cue && selectedExtra(msg,true)?.larreDiceReports?.plus)continue;
         const person=get(record.who);
         if(record.traits)person.saved=record.traits;
         person.rows.push({...record,quote:storyQuote(msg.mes,record.quote),floor:i+1});
@@ -104,12 +148,15 @@ export function bindPersonality(root,context,larre=()=>false){
     const head=el('div','','lr-trait-head'),body=el('div','');
     const count=el('small','');
     head.append(select,count);panel.append(head,body);
-    let people=[],chatKey;
+    let people=[],chatKey,deferred=false;
     function draw(){
         body.replaceChildren();
         const person=people.find(p=>p.who===select.value);
+        const ctx=context(),rpg=larre(),view=rpg?rpgTraitView(ctx,person?.who):{};
+        if(view.status)body.append(el('p',view.status,'lr-help'));
         if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
-        const {original,current,rows,saved}=person;
+        const {original,current,saved}=person;
+        const rows=view.ignore?person.rows.filter(r=>r.floor!==view.ignore):person.rows;
         const latest=rows.at(-1);
         count.textContent=rows.length+' 楼记录';
         function block(title,value){
@@ -121,7 +168,7 @@ export function bindPersonality(root,context,larre=()=>false){
         if(current && current!==original)block('MVU 性格',current);
         if(!original && !current && !person.book)block(saved?'上次记录的性格':'性格资料',
             saved?.current || saved?.original || '未读取到明确的性格字段。');
-        const ctx=context(),rates=traitRates(ctx,person.who,person);
+        const rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
             box.append(el('strong','行为选择概率'),el('small',larre()?'先定阈值再掷骰。优先读明示概率，缺省时按原设、情境与近期行为估算。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
@@ -129,6 +176,9 @@ export function bindPersonality(root,context,larre=()=>false){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';
                 input.setAttribute('aria-label',rule.name+'表现概率');input.disabled=!ctx.chatMetadata;
+                if(rpg)input.addEventListener('blur',()=>{
+                    if(deferred)setTimeout(()=>{if(deferred)refresh();},0);
+                });
                 input.addEventListener('change',()=>{
                     if(context().chatMetadata!==ctx.chatMetadata)return;
                     const value=input.value===''?null:input.valueAsNumber;
@@ -143,7 +193,7 @@ export function bindPersonality(root,context,larre=()=>false){
         }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
         const player=ctx.chat?.findLast(m=>m.is_user);
         const floor=player?.extra?.larreDiceFloorV2;
-        const decision=larre()?floor?.rpgTrait??floor?.traitDecision:floor?.traitDecision;
+        const decision=rpg?null:floor?.traitDecision;
         const status=decision?.status || (decision?.result?.options?'等待正文确认互动对象':'');
         if(status)body.append(el('p','本楼 · '+status,'lr-help'));
         if(!latest){
@@ -154,13 +204,14 @@ export function bindPersonality(root,context,larre=()=>false){
             if(!r.check)return r.cue || r.reason || '沿用原设';
             const local=larre() && r.rpgEvidence;
             const missing=r.check.trait && (local?!r.check.skip:r.check.hit);
-            return [checkText(r.check),local && !r.check.skip && r.check.basis,r.cue,
-                r.quote?'正文摘录「'+r.quote+'」':missing?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n');
+            return [checkText(r.check),local && !r.check.skip && r.check.basis,
+                local && !r.check.skip && r.check.alternative && '未命中，提示另选反应，可参考「'+r.check.alternative+'」',r.cue,
+                r.quote?'正文摘录「'+r.quote+'」':missing && !r.cue?.includes('待确认')?'未核对到正文摘录，表现待确认':''].filter(Boolean).join('\n');
         };
         const last=rows.findLast(r=>Object.hasOwn(r,'intent'));
-        const ongoing=larre() && last?.rpgEvidence && !last.quote?'':last?.intent;
-        if(ongoing)block('当前决定',ongoing);
-        block('最近记录 · #'+latest.floor,label(latest));
+        if(!rpg && last?.intent)block('当前决定',last.intent);
+        const title=!rpg?'最近记录':latest.floor===view.floor?'本楼记录':'历史最近记录';
+        block(title+' · #'+latest.floor,label(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);
         if(history.length){
             const details=el('details','','lr-trait-history');
@@ -178,15 +229,20 @@ export function bindPersonality(root,context,larre=()=>false){
         body.append(el('small','延续未完的决定，遇到新变故再判，不修改角色卡。','lr-help'));
     }
     select.addEventListener('change',draw);
-    return ()=>{
+    function refresh(){
         if(panel.hidden)return;
         const ctx=context(),key=JSON.stringify([ctx.chatId,ctx.groupId,ctx.characterId]);
-        if(key===chatKey && panel.contains(document.activeElement) && document.activeElement.matches('.lr-trait-rate input'))return;
+        if(key===chatKey && panel.contains(document.activeElement) && document.activeElement.matches('.lr-trait-rate input')){
+            deferred=larre();
+            return;
+        }
+        deferred=false;
         const previous=key===chatKey?select.value:'';
-        chatKey=key;people=personalityList(ctx);
+        chatKey=key;people=personalityList(ctx,larre());
         select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));
         head.hidden=!people.length;
         if(people.some(p=>p.who===previous))select.value=previous;
         draw();
-    };
+    }
+    return refresh;
 }

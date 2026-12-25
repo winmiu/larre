@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rpgExpression,settleRpgTrait} from '../rpg-traits.js';
-import {personalityRecord} from '../personality.js';
+import {personalityRecord,rpgTraitView} from '../personality.js';
+import {traitSources} from '../rpg-traits.js';
 import {cardMeters} from '../scene-data.js';
 import {stringHash} from '../reply-audit.js';
 
@@ -123,4 +124,44 @@ test('editing a floor into an unrelated memory clears the obsolete decision',()=
     assert.equal(t.rpgTrait,undefined);
     assert.equal(settleRpgTrait({mes:'天色晚了。'},pending),false);
     assert.equal(pending.personality.check,undefined);
+});
+
+test('scenario aliases are local only, and a missed tendency gets a different direction',()=>{
+    const ctx=chat('“不去，别替我决定。”',{name:'城市模拟器',data:{character_book:{entries:[
+        {content:'姓名：未知\n代称：店长\n秘密：真名字是「陈知」，尚未公开\n性格：精明、极度好胜、偶尔冲动'},
+        {comment:'TavernDB-ACU-CustomExport-重要角色表-1',content:'| 店长 | 门店 | 在场 | 其他 |'}
+    ]}}});
+    const prev={mes:'<content>陈知问她要不要去。'+'风声。'.repeat(165)+'</content><status_panel>---当前交互NPC列表---\n[店长|交谈]\n</status_panel>'};
+    ctx.chat.unshift(prev);
+    const t={token};
+    const h=start(ctx,t,()=>.99).hint;
+    assert.equal(h.who,'店长');assert.equal(h.check.trait,'极度好胜');assert.equal(h.check.hit,false);
+    assert.equal(h.check.alternative,'精明');assert.match(h.line,/排除「好胜」及变相做法/);
+    assert.doesNotMatch(JSON.stringify(t),/陈知|尚未公开/);
+    assert.match(traitSources(ctx,1),/世界书性格 1 人.*ACU 在场 1 人.*交互名单 1 人/);
+    assert.deepEqual(start(ctx,t,noDraw).hint,h);
+    const hit=start(ctx,{token},()=>0).hint;
+    assert.equal(hit.check.rate,h.check.rate);assert.match(hit.line,/体现「极度好胜」/);
+    ctx.chat[1]=user('我对医生说：“你能帮忙吗？”');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+    ctx.chat[1]=user('我自己睡下了。');
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+    ctx.chat[1]=user('我摇头。');prev.mes='<content>路人走过。</content><status_panel>[店长态度|冷静]</status_panel>';
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
+    prev.mes='<content>陈知问她要不要去。'+'风声。'.repeat(165)+'</content>';
+    assert.match(start(ctx,{token},()=>0).hint.focus,/ACU/);
+});
+
+test('selected reply, skip and unrelated scene do not inherit an older hit',()=>{
+    const ctx=chat('我问江月。'),t={token};
+    const prior=receive(start(ctx,t,()=>0).pending,'江月收好信。','收好信|江月收好信');
+    ctx.chat.push({mes:'江月收好信。',extra:{larrePersonality:prior}},user('我问江月明日安排。'));
+    assert.doesNotMatch(start(ctx,{token},()=>.8).hint.line,/收好信/);
+    const f={token};ctx.chat[2]={is_user:true,mes:'我在家吃饭。',extra:{larreDiceFloorV2:f}};
+    start(ctx,f,noDraw);
+    ctx.chat.push({mes:'午餐结束。'});
+    assert.match(rpgTraitView(ctx,'江月').status,/本楼跳过/);
+    ctx.chat.push(user('我接着问江月。'));
+    assert.doesNotMatch(start(ctx,{token},()=>.1).hint.line,/收好信/);
+    ctx.chat[2].mes='已改';assert.equal(rpgTraitView({...ctx,chat:ctx.chat.slice(0,4)},'江月').status,undefined);
 });

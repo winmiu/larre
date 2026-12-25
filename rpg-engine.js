@@ -8,6 +8,7 @@ import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
 import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep} from './condition.js';
 import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
+import {markChange} from './ledger-age.js';
 
 export const RECEIPT = 'larreCampaignReceipt';
 const bounded = (n, min, max) => Math.min(max, Math.max(min,n));
@@ -47,12 +48,14 @@ export function currentState(chat, end=chat.length, history) {
    state.unmatched=(state.unmatched??0)+1;
    continue;
   }
+  state.previousReceiptFloor=state.lastReceiptFloor;
+  state.lastReceiptFloor=i+1;
   for(const change of receipt.changes){
    if(!cleanLedgerRow(change))continue;
    let row=change;
    if(change.field==='伤势' && severity(change.value)!=null && change.since==null)
     row={...change,value:severity(change.value),since:state.seconds+receipt.seconds};
-   state.entries[keyOf(row.who,row.field,row.name)]=row;
+   state.entries[keyOf(row.who,row.field,row.name)]=markChange(row,i+1);
   }
   state.seconds+=receipt.seconds;
   if(!changed){

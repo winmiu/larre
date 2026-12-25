@@ -76,6 +76,23 @@ test('replaying a malformed legacy change keeps earlier values, later receipts a
     assert.equal(currentState(ctx.chat).head,next.result.id);
 });
 
+test('old scene summaries stay in the ledger without crowding current injuries and timed effects',()=>{
+    const ctx=scene();
+    play(ctx,{effects:[['状态','旧晚宴','上周已离开会场。'],['物品','银币',4],['伤势','左手',15],
+        {field:'状态',name:'疲惫',value:'轻度',duration:3600}]});
+    for(let i=0;i<3;i++){
+        ctx.chat.push({is_user:true,mes:'继续'});
+        play(ctx,{skip:'休息',seconds:10});
+    }
+    ctx.chat.push({is_user:true,mes:'我抬起左手。'});
+    const frame=prepareInline(ctx,floor(),profile,()=>.5);
+    assert.doesNotMatch(frame.prompt,/旧晚宴|上周已离开|银币/);
+    assert.match(frame.prompt,/左手/);assert.match(frame.prompt,/疲惫/);
+    assert.ok(Object.values(frame.state.entries).some(e=>e.name==='旧晚宴'));
+    ctx.chat.at(-1).mes='我查看背包里的银币。';
+    assert.match(prepareInline(ctx,floor(),profile,()=>.5).prompt,/银币/);
+});
+
 test('independent judge shares operation handling with inline settlement',async()=>{
     const ctx=scene();
     ctx.generateRaw=async()=>JSON.stringify({skip:'整理',effects:[

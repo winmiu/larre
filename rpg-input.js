@@ -7,6 +7,7 @@ import {allowedDice} from './rpg-rules.js';
 import {isStat,statHint} from './character-stats.js';
 import {playerName} from './rpg-dossier.js';
 import {normalizeEffect,duration,isCurrent} from './condition.js';
+import {changedAt,promptRow} from './ledger-age.js';
 
 // A cue can fill a missing attribute if it exists on this actor's sheet.
 // A preview uses the first face without consuming it.
@@ -92,20 +93,22 @@ function stateHints(scope,state,facts,hints) {
     const rank=e=>Number(['伤势','流血','疼痛','状态'].includes(e.field))*12+Number(hints.text.includes(e.name))*8+Number(e.name===hints.cue)*6+
         Number(e.who===state.player || e.who==='玩家')*2+Number(e.field==='属性')*2+Number(hints.text.includes(e.who));
     const entries=Object.values(state.entries).filter(e=>{
-        if(isStat(e) || !isCurrent(e))return false;
+        if(isStat(e) || !isCurrent(e) || !promptRow(e,state,hints.text))return false;
+        if(!e.editId && e.who!==state.player && e.who!=='玩家' && !hints.text.includes(e.who) &&
+            facts.actors?.get(e.who)?.present!==true && e.until==null && !['伤势','流血','疼痛'].includes(e.field))return false;
         const who=e.who===state.player?'玩家':e.who;
         if(!e.editId && facts.protectedFields?.includes(JSON.stringify([who,e.field,e.name])))return false;
         const actor=facts.actors?.get(who);
         return !actor || actor.present===true || (actor.present!==false && hints.text.includes(who));
-    }).sort((a,b)=>rank(b)-rank(a));
+    }).sort((a,b)=>rank(b)-rank(a)||changedAt(b)-changedAt(a));
     const rows=[];
     let size=0;
     for(const e of entries) {
         const row=[e.who,e.field,e.name,e.value];if(e.treated)row.push('已处理');
         const n=JSON.stringify(row).length;
-        if(size+n>480)continue;
+        if(size+n>280)continue;
         rows.push(row);size+=n;
-        if(rows.length===14)break;
+        if(rows.length===8)break;
     }
     const overrides=Object.values(state.entries).filter(e=>e.editId);
     const meters=Object.entries(facts.meters).filter(([k])=>{
@@ -151,7 +154,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         boundary?.cases.some(c=>c.hold)?{skip:'条件未证实'}:{checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const tracked=['档案','伤势','状态','疼痛','流血','物品','关系','信任'].filter(scope.allowsField);
     const health=scope.allowsField('伤势') && (reconcile || /伤|病|血|疼|痛|疗|药|休息|睡|包扎|战斗|交锋/.test(hints.text) ||
-        Object.values(state.entries).some(e=>['伤势','流血','疼痛'].includes(e.field)&&isCurrent(e)));
+        Object.values(state.entries).some(e=>['伤势','流血','疼痛'].includes(e.field)&&isCurrent(e)&&promptRow(e,state,hints.text)));
     const contest=pair || hints.active.includes('contest')||/阻拦|挣脱|对手|拦住|对抗|交锋|争夺|决斗|战斗|反击/.test(hints.text);
     const special=contest || /优势|劣势|豁免|抵抗|对决|决心|体能|忍耐/.test(hints.text);
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);

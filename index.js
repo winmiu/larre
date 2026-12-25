@@ -3,7 +3,7 @@ import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
 import {floorExpression,settleTrait} from './expression.js';
-import {rpgExpression,settleRpgTrait} from './rpg-traits.js';
+import {rpgExpression,settleRpgTrait,traitSources} from './rpg-traits.js';
 import {rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
 import {reviewBargain} from './rpg-terms.js';
 import {boundaryFor,boundaryPrompt,unverified,withNegotiation} from './world-boundary.js';
@@ -610,6 +610,21 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             if (cfg.judgeEnabled || plus) abort(true);
             return;
         }
+        const loading=plus && terminal?.ready();
+        if(loading){
+            const last=ctx.chat[playerIndex(ctx)];
+            let timer;
+            try{
+                await Promise.race([loading,new Promise(resolve=>{
+                    timer=setTimeout(()=>{log('关联资料仍在加载，本次只用已读取的资料。','notice');resolve();},1500);
+                })]);
+            }finally{clearTimeout(timer);}
+            const live=context();
+            if(!live || key!==chatKey() || !isEnabledHere() || last!==live.chat[playerIndex(live)] || profile.rpgMode!=='plus'){
+                log('读取资料时聊天或玩法已变化，本次未注入。','notice');
+                return;
+            }
+        }
         const {turn, label, source} = floorTurn(ctx, cfg, key);
         const boundary=plus?null:boundaryFor(ctx,playerIndex(ctx));
         if(!plus && !turn.verdict)turn.characterHint=classicStats(ctx,profile);
@@ -683,7 +698,9 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const facts=cardMeters(ctx,index);
         const bounds=inline?.boundary??boundary??(plus?rpgScene(ctx,index):boundaryFor(ctx,index));
         const hint=plus?rpgExpression(ctx,turn,facts,index,bounds,rand01):floorExpression(ctx,turn,facts,index);
-        log('资料 · '+facts.source+' · 识别人物 '+facts.actors.size+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
+        const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
+            facts.source+' · 识别人物 '+facts.actors.size;
+        log('资料 · '+sourceInfo+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const rule=plus?rpgBoundaryPrompt(bounds):boundaryPrompt(bounds,true);
         if(rule)log(rule);
@@ -707,7 +724,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
         const tag = requestTag(++requestNumber);
-        delivery = {prompt, tag, key, type, log, modern, workflows:workflowCandidates(ctx,type),
+        delivery = {prompt, tag, key, type, log, modern, audit:plus, workflows:workflowCandidates(ctx,type),
             typed:!!types.CHAT_COMPLETION_SETTINGS_READY, interleaved:backgroundRuns !== startingBackgroundRuns};
         // Only tag the transient generation copy, never the saved player message or assistant prefill.
         const player = requestChat.findLastIndex(m => m?.is_user && typeof m.mes === 'string');
@@ -758,7 +775,7 @@ function afterData(data, dryRun) {
             d.preset = result.preset;
             d.workflow = result.workflow;
             d.messages = result.chat;
-            if (!d.typed) { d.sent = true; logPlacement(d); }
+            if (!d.typed) { d.sent = true; logPlacement(d,result.chat); }
         }
         return;
     }
@@ -772,12 +789,12 @@ function afterData(data, dryRun) {
         d.sent = true;
         d.preset = result.preset;
         d.workflow = result.workflow;
-        if (result.value.includes(d.prompt)) logPlacement(d);
+        if (result.value.includes(d.prompt)) logPlacement(d,result.value);
         else d.log('已组装文本请求，未找到完整的 larre 提示。', 'notice');
     }
 }
 
-function logPlacement(d) {
+function logPlacement(d,outgoing) {
     const report=pendingVerdict?.report;
     if(report?.supply?.source==='inline' && !report.reused) {
         report.supply.confirmed=true;
@@ -785,6 +802,14 @@ function logPlacement(d) {
     }
     d.endedEarly = false;
     updateRerollButton();
+    if(d.audit){
+        const texts=typeof outgoing==='string'?[outgoing]:outgoing.flatMap(({content})=>
+            typeof content==='string'?[content]:Array.isArray(content)?content.filter(p=>p?.type==='text' && typeof p.text==='string').map(p=>p.text):[]);
+        const count=word=>texts.reduce((n,s)=>n+s.split(word).length-1,0);
+        const copies=count(d.prompt),behavior=count('【本楼行为】');
+        d.log('请求核对 · 本楼 larre 提示 '+copies+' 份 · 性格提示标记 '+behavior+' 处 · 提示共 '+d.prompt.length+' 字符。',
+            copies!==1 || behavior!==Number(d.prompt.includes('【本楼行为】'))?'notice':'info');
+    }
     d.log(d.preset ? '已放入预设指定位置（{{larre}}）。' : d.workflow ?
         '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : 'larre 判定提示已自动注入本次主楼请求。');
 }
@@ -803,7 +828,7 @@ function checkOutgoing(data) {
     data.messages = result.chat;
     if (!result.existing) { d.preset = result.preset; d.workflow = result.workflow; }
     d.sent = true;
-    logPlacement(d);
+    logPlacement(d,data.messages);
     d.log('已在酒馆发往接口的正文请求中核对到 larre。');
 }
 
@@ -1335,7 +1360,7 @@ export function onActivate() {
         if (extensionActive && !['quiet','impersonate'].includes(type)){terminal?.invalidate();syncAfterWrite();}
     });
     if (types.WORLDINFO_UPDATED) ctx.eventSource.on(types.WORLDINFO_UPDATED,()=>{
-        if (extensionActive) terminal?.invalidate();
+        if (extensionActive) terminal?.invalidate(true);
     });
     if (types.GENERATION_ENDED) ctx.eventSource.on(types.GENERATION_ENDED, generationEnded);
     if (types.GENERATION_STOPPED) ctx.eventSource.on(types.GENERATION_STOPPED, () => {

@@ -165,6 +165,62 @@ test('manual public meters stay local and can change without injecting a conflic
     assert.equal(ctx.chatMetadata.variables.stat_data.玩家.体能,74);
 });
 
+test('one meter follows the newest verified write on the active swipe, even after player enrollment',async()=>{
+    const ctx=scene(),p={};
+    function water(name,value) {
+        const {reply,result}=play(ctx,p,{effects:[{who:'玩家',field:'水分',name,value,op:'set'}]});
+        assert.equal(result.changes[0]?.value,value);
+        ctx.chat.push(action());
+        return reply;
+    }
+    water('补水',85);
+    water('水分',62);
+    const last=water('补水',73);
+    await edit(ctx,p,[row('力量',12)]);
+    const hint=()=>statHint(characterState(ctx,p));
+    assert.deepEqual(JSON.parse(hint().slice('人物值优先'.length)),[['小禾',['力量',12],['水分',73]]]);
+    last.swipe_id=1;last.mes='另一个分支';
+    assert.deepEqual(JSON.parse(hint().slice('人物值优先'.length)),[['小禾',['力量',12],['水分',62]]]);
+    last.swipe_id=0;last.mes='故事';
+    ctx.chatMetadata.variables={stat_data:{玩家:{水分:42}}};
+    const frame=prepareInline(ctx,floor(),p,()=>.45);
+    assert.match(frame.prompt,/玩家\/水分",42/);
+    assert.doesNotMatch(frame.prompt,/"水分",(?:62|73)/);
+});
+
+test('ambiguous meter values are omitted, explicit keys and manual zeroes survive without changing classic or storage',()=>{
+    const entries={};
+    const put=(field,name,value,editId,who='小禾')=>{
+        entries[JSON.stringify([who,field,name])]={who,field,name,value,editId};
+    };
+    put('疲劳','长途',19);put('疲劳','缺觉',7);
+    put('体能','体能',73);put('体能','行走',26);
+    put('压力','压力',15,1);put('压力','睡醒',0,2);put('压力','争执',90,undefined,'玩家');
+    put('卫生','清洁',4);put('卫生','干净',4);
+    const state={entries,player:'小禾',editRevision:2,protectedFields:[JSON.stringify(['玩家','压力','压力'])]};
+    const before=structuredClone(state);
+    assert.equal(statHint(state),'人物值优先[["小禾",["压力",0],["体能",73],["卫生",4]]]');
+    assert.equal(statHint(state,'',true),'人物值优先[["小禾",["压力",0],["压力",15]]]');
+    assert.deepEqual(state,before);
+});
+
+test('meter and skill hints respect actor identity, scene presence and explicit absence',()=>{
+    const entries={};
+    for(const [who,n] of [['小禾',1],['小雨',2],['小雪',3],['小风',4],['小云',5]]){
+        for(const [field,name,value] of [['压力','路途',n],['技能','辨认',2],['技能经验','辨认',n]]){
+            entries[JSON.stringify([who,field,name])]={who,field,name,value,editId:who==='小雪'?2:undefined};
+        }
+    }
+    const actors=new Map([['小雨',{present:true}],['小雪',{present:false}]]);
+    const state={entries,player:'小禾',actors};
+    const hint=statHint(state,'小风和我辨认小雪的字迹。');
+    const result=new Map(JSON.parse(hint.slice('人物值优先'.length)).map(([who,...items])=>[who,items]));
+    assert.equal(result.size,3);
+    for(const [who,n] of [['小禾',1],['小雨',2],['小风',4]]){
+        assert.deepEqual(result.get(who),[['辨认','熟练+2',n+'XP'],['压力',n]]);
+    }
+});
+
 test('a full ledger cannot crowd out the player stats and the published d100 channels receive manual data',async()=>{
     const ctx=scene(),p={};
     await edit(ctx,p,attributes.map((name,i)=>row(name,i+10)));
@@ -224,4 +280,5 @@ test('final chat-completion request includes edits once, with no extra call or m
     assert.equal(turn.campaign.rolls[0].total,turn.campaignDice[20][0]+8);
     assert.equal(read(ctx,p,'辨认','技能经验'),1);
     assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼判定已带入.*发往接口.*感知18/);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 0 处/);
 });

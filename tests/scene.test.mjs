@@ -10,6 +10,18 @@ import {readRecord} from '../story-turn.js';
 import {recoverFloor,recoverable} from '../recover.js';
 import {stringHash} from '../reply-audit.js';
 
+test('per-character MVU fallback stays below selected message and chat, never across an explicit clear',()=>{
+    const data={角色:{林某:{在场:true,主要性格:'耐心'}}};
+    const ctx={characterId:0,characters:[{data:{extensions:{tavern_helper:{variables:{stat_data:data}}}}}],chat:[]};
+    assert.equal(cardMeters(ctx,-1).actors.get('林某').traits,'耐心');
+    ctx.groupId='room';assert.equal(snapshotFor(ctx).data,null);delete ctx.groupId;
+    ctx.chatMetadata={variables:{stat_data:{时间:9}}};
+    assert.equal(snapshotFor(ctx).source,'聊天变量');
+    ctx.chat=[{variables:[{stat_data:{时间:10}}]},{variables:[{}, {stat_data:{}}],swipe_id:1}];
+    assert.equal(snapshotFor(ctx).data,null);
+    ctx.chat[1].swipe_id=0;assert.equal(snapshotFor(ctx).data.时间,10);
+});
+
 test('worldbook names and explicit aliases replace scenario title without exposing unrelated entries',()=>{
     const ctx=context('我问沈先生，能谈谈吗？');
     ctx.characters[0]={name:'城市模拟器',data:{character_book:{entries:[

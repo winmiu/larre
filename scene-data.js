@@ -6,11 +6,17 @@ export function snapshotFor(ctx,end=ctx?.chat?.length??0){
         const id=m.swipe_id??0;
         const vars=Array.isArray(m.variables)?m.variables[id]:m.variables?.[id]??m.variables;
         const alt=m.swipe_info?.[id]?.extra;
-        const data=vars?.stat_data??alt?.stat_data??(id===0 || !m.swipe_info?m.extra?.stat_data:null);
-        if(tree(data) && Object.keys(data).length)return {data,source:'#'+(i+1),index:i};
+        const data=vars?.stat_data??alt?.stat_data??(!m.swipe_info || (id===0 && m.swipe_info.length<=1)?m.extra?.stat_data:null);
+        if(tree(data))return Object.keys(data).length?{data,source:'#'+(i+1),index:i}:
+            {data:null,source:'#'+(i+1)+' 的 MVU 快照为空',index:i};
     }
     const data=ctx?.chatMetadata?.variables?.stat_data;
-    return tree(data)?{data,source:'聊天变量',index:-1}:{data:null,source:'未找到 MVU 快照',index:-1};
+    if(tree(data))return Object.keys(data).length?{data,source:'聊天变量',index:-1}:
+        {data:null,source:'聊天 MVU 快照为空',index:-1};
+    const ext=!ctx?.groupId && ctx?.characters?.[ctx.characterId]?.data?.extensions;
+    const base=(ext?.tavern_helper?.variables??ext?.TavernHelper_characterScriptVariables)?.stat_data;
+    if(tree(base) && Object.keys(base).length)return {data:base,source:'角色卡变量',index:-1};
+    return {data:null,source:'未找到 MVU 快照',index:-1};
 }
 
 const aliases=new Map(Object.entries({好感:'好感度',affection:'好感度',trust:'信任度',疲劳度:'疲劳',受伤:'伤势',inventory:'背包',is_present:'在场'}));
@@ -73,7 +79,8 @@ export function cardMeters(ctx,index){
         meters:Object.fromEntries(keep.slice(0,80).map(m=>[m.path,m.value])),limited:left<0};
 }
 export function visibleState(ctx,state,index=-1){
-    const {protectedFields}=cardMeters(ctx,index);
+    const {protectedFields,actors}=cardMeters(ctx,index);
+    if(actors.size || protectedFields.length)state={...state,actors,protectedFields};
     if(!protectedFields.length)return state;
     const keys=new Set(protectedFields);
     return {...state,entries:Object.fromEntries(Object.entries(state.entries).filter(([,e])=>

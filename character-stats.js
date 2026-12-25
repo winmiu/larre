@@ -3,6 +3,7 @@ import {currentState,statRanges} from './rpg-engine.js';
 import {fieldPage,selectedPages} from './rpg-sheets.js';
 import {campaignScope} from './rpg-scope.js';
 import {skillRank} from './rpg-rules.js';
+import {changedAt} from './ledger-age.js';
 
 export const statsKey='larreCharacterStats';
 export const meters=['经验','决心','体能','压力','饱食','水分','疲劳','卫生'];
@@ -101,6 +102,35 @@ export async function saveStats(ctx,p,actor,patch,turn,saveSettings) {
     }
 }
 
+// Ledger names can describe different causes of a single meter. Use the
+// selected branch's write order, never the insertion order of its keys.
+function rpgHintRows(rows,state,player,text) {
+    const keep=[],byMeter=new Map(),protectedFields=new Set(state.protectedFields);
+    for(const e of rows) {
+        const who=playerName(e.who,player),mine=who===player,meter=meters.includes(e.field);
+        if(!mine) {
+            const present=state.actors?.get(who)?.present;
+            if(!who || present===false)continue;
+            // Keep hand-edited abilities for checks when presence is unknown.
+            if(!present && !text.includes(who) && !(e.editId && !meter))continue;
+        }
+        if(!meter){keep.push(e);continue;}
+        const key=JSON.stringify([mine?'玩家':who,e.field,e.field]);
+        if(!e.editId && protectedFields.has(key))continue;
+        if(!byMeter.has(key))byMeter.set(key,[]);
+        byMeter.get(key).push(e);
+    }
+    const rank=(a,b)=>(b.editId??0)-(a.editId??0) || changedAt(b)-changedAt(a) ||
+        Number(b.name===b.field)-Number(a.name===a.field);
+    for(const group of byMeter.values()) {
+        const [best]=group.sort(rank);
+        if(group.some(e=>rank(best,e)===0 && best.value!==e.value))continue;
+        const who=playerName(best.who,player);
+        keep.push(who===best.who?best:{...best,who});
+    }
+    return keep;
+}
+
 // Keep stats separate from the short list of narrative facts. Limit optional
 // rows by relevance, without losing any of the player's ten core attributes.
 export function statHint(state,text='',classic=false) {
@@ -112,7 +142,8 @@ export function statHint(state,text='',classic=false) {
             Number(!!e.editId && e.editId===state.editRevision)*16 + Number(!!e.editId)*8 +
             Number(e.who===player)*4 + Number(e.field==='属性')*2 + Number(e.field==='经验');
     };
-    const rows=actorStats(state,player).filter(e=>!classic || e.editId);
+    const all=actorStats(state,player);
+    const rows=classic?all.filter(e=>e.editId):rpgHintRows(all,state,player,text);
     let left=520;
     for(const e of rows.sort((a,b)=>priority(b)-priority(a)||(b.editId??0)-(a.editId??0))) {
         const {who,field,name}=e;

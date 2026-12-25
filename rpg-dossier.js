@@ -1,5 +1,6 @@
 import {snapshotFor} from './scene-data.js';
 import {gameNumber} from './dice-report.js';
+import {changedAt,markChange} from './ledger-age.js';
 
 export const dossierKey = 'larrePlayerDossier';
 export const attributes = ['力量','敏捷','耐力','感知','智力','意志','魅力','威慑','操纵','抵抗'];
@@ -75,7 +76,7 @@ export function withDossier(state, dossier) {
     }
     for (const row of Object.values(state.entries)) {
         const who = playerName(row.who,dossier.player);
-        put(who === row.who ? row : {...row,who});
+        put(who === row.who ? row : markChange({...row,who},changedAt(row)));
     }
     return {...state, player:dossier.player, entries};
 }

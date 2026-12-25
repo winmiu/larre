@@ -63,6 +63,7 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
     const recent=history.filter(r=>r?.who===who && r.check?.trait && !r.check.skip).slice(0,5);
     const sources=[['世界书',person.book],['当前状态',person.current],['原卡',person.original]];
     let best,common;
+    const eligible=[];
     const written=new Map();
     for(const [origin,text] of sources){
         if(typeof text!=='string'||!text.trim())continue;
@@ -78,8 +79,12 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
             const tone=emphasis(trait);
             const primary=order++===0?5:0;
             const repeat=recent.reduce((sum,r,i)=>sum+(r.check.trait===trait?5-i:0),0);
-            const score=relevance+primary+tone/4+(origin==='世界书'?3:origin==='当前状态'?2:0)-repeat;
-            if(!best || score>best.score)best={trait,rate,origin,score,tone,relevance,primary,repeat};
+            // Test the dominant tendency even after a hit. Its repetition lowers
+            // the estimated rate, not the chance of testing it in the first place.
+            const score=relevance+primary+tone/2+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
+            const option={trait,rate,origin,score,tone,relevance,primary,repeat};
+            eligible.push(option);
+            if(!best || score>best.score || (score===best.score && tone>best.tone))best=option;
         }
     }
     if(!best)return null;
@@ -97,6 +102,12 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
         rate=Math.max(1,Math.min(99,45+primary+tone+Math.round(relevance/2)-repeat));
         basis=[origin,primary?'首项':'',tone>0?'强调':tone<0?'较弱':'',relevance?'情境相关':'',repeat?'近期重复降权':''].filter(Boolean).join('·');
     }
+    // A miss cannot force another gated/weighted trait without its own check.
+    const alternative=eligible.filter(c=>c.trait!==trait && !written.has(c.trait) &&
+        c.tone===0 && c.relevance<40 && c.trait.length<=16 && !c.trait.includes(trait) && !trait.includes(c.trait))
+        .sort((a,b)=>(b.score-b.repeat)-(a.score-a.repeat))[0];
     const roll=Math.min(100,1+Math.floor(random()*100));
-    return {who,name,trait,basis,rate,roll,source,hit:roll<=rate};
+    const check={who,name,trait,basis,rate,roll,source,hit:roll<=rate};
+    if(!check.hit && alternative)check.alternative=alternative.trait;
+    return check;
 }
