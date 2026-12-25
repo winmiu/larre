@@ -225,8 +225,14 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   const roll={name,who,basis,kind,faces,dice,total,dc,success,detail,mode};
   if(gate.contest){
    roll.social=true;roll.other=actor(c.opponent);
-   roll.name=who+'向'+roll.other+'施压争取谈判';
-   notes.push('双方独立掷骰，仅判能否争取谈判；不自动取得资产、权限或效忠。');
+   if(gate.contest.negotiation){
+    roll.negotiation=true;
+    roll.name=who+'与'+roll.other+'谈判争取对方接受条件';
+    notes.push('只判双方是否谈妥，未获授权不能替第三方承诺或执行。');
+   }else{
+    roll.name=who+'向'+roll.other+'施压争取谈判';
+    notes.push('双方独立掷骰，仅判能否争取谈判；不自动取得资产、权限或效忠。');
+   }
   }
   if(abilityCheck && (attrName || skill || mod || opposing)) {
    const signed=n=>n<0?String(n):'+'+n;

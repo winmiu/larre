@@ -1,5 +1,5 @@
 import {houseRules, refereeNote} from './house-rules.js';
-import {classicBoundary,checkBoundary} from './world-boundary.js';
+import {classicBoundary,checkBoundary,withNegotiation,negotiationGoal} from './world-boundary.js';
 import { auditText, briefVerdict, checkInstructions, checkVerdict, floorDice, quoted, RecordIssue } from './scene-check.js';
 
 const floorOutcomeRule = '逐项目标成功须达成，失败不得变相达成，同楼不得抵消；续写沿用，挽回等下条玩家消息。篇幅、文风、格式与其余剧情依主预设，正文隐藏检定。';
@@ -32,13 +32,15 @@ function describe(pool, omittedNotes, judge) {
     }).join(' ');
 }
 
-const sceneRules = '有悬念的行动含试探说服按序判，闲聊/既定事实略过。行看任务专长，战看双方状态人数，无数值用已知表现。';
+const sceneRules = '有悬念的行动含试探说服按序判，NPC谈判也判，成仅及双方。闲聊/既定事实略过。行看任务专长，战看双方状态人数，无数值用已知表现。';
 const recordFormat = '行|目标／依据|难度|临场 或 战|目标／依据|世界|强弱|临场|敌人数。目标必写，依据可省。分行，只写条件，整楼免检才写略|原因。';
 
-export function judgePrompt(turn, omittedNotes) {
+export function judgePrompt(turn, omittedNotes, boundary) {
+    const pairs=boundary?.cases?.filter(c=>c.kind==='opposed' && c.negotiation && !c.pending && !c.hold)??[];
+    const example=pairs.length===1?'战|'+negotiationGoal(pairs[0])+'|一般|相当|中性|1':'行|辨认签名／有原件|容易|中性';
     const lines = [
         '【larre·独立裁判】最多' + floorDice(turn).length + '骰。' + sceneRules,
-        '只交条件。'+recordFormat+'例：行|辨认签名／有原件|容易|中性',
+        '只交条件。'+recordFormat+'例：'+example,
         '有前提时在行首写 ?1成: 或 ?1败:（1指所列第1个行/战），条件未满足不耗骰。',
         '难度=很容易/容易/一般/困难/极难/客观不可能；世界=现实/一般/严格阶位；强弱=明显劣势/劣势/相当/优势/明显优势；临场=不利/中性/有利。',
     ];
@@ -129,8 +131,57 @@ function conditionRow(fields,kind) {
     return [kind,...fields.slice(2,size),fields[size]??'*',fields[1]];
 }
 
+const pairKey=pair=>JSON.stringify([pair.actor,pair.other].sort());
+
+// A judge may return a valid skip before the narration cuts to another scene.
+export function classicForecast(turn,scene){
+    const pair=scene?.cases.find(c=>c.negotiation && c.pending);
+    if(!pair || !turn.verdict?.some(v=>v.startsWith('本轮无需判定')) || !floorDice(turn).length)return null;
+    const line=checkVerdict(['战','一般','相当','中性','1','*',negotiationGoal(pair)],floorDice(turn)[0],true,1,turn.houseRules);
+    return {pair,line,prompt:'仅若正文实际写到谈判，按此判双方意向：'+briefVerdict(line)+'。'+(pair.context||'不得代第三方授权或履约')+'，未发生则略。'};
+}
+export function confirmClassic(turn,scene,body,forecast){
+    const actual=withNegotiation(scene,body);
+    if(!actual.cases.some(c=>c.negotiation && !c.pending && pairKey(c)===pairKey(forecast.pair)))return turn.verdict;
+    return [forecast.line,...actual.cases.filter(c=>c.kind==='thirdParty').map(c=>'暂缓判定 · '+c.reason+'。')];
+}
+
+// An omitted negotiation can use only an unused face on this floor. An observer,
+// a pending meeting or a third party's signature is never the opposing side.
+function completeNegotiation(turn,boundary,summaries,notes,cursor,covered){
+    const cases=boundary?.cases??[];
+    const pairs=new Map();
+    for(const c of cases){
+        if(c.kind==='opposed' && c.negotiation && !c.pending && !c.hold && c.actor && c.other && c.actor!==c.other)
+            pairs.set(pairKey(c),c);
+    }
+    if(pairs.size===1){
+        const [key,pair]=pairs.entries().next().value;
+        if(!covered.has(key)){
+            const dice=floorDice(turn),goal=negotiationGoal(pair);
+            if(cursor<dice.length){
+                summaries.push(checkVerdict(['战','一般','相当','中性','1','*',goal],dice[cursor],true,cursor+1,turn.houseRules));
+                notes.push('谈判漏判，沿用本楼第'+(cursor+1)+'颗骰，双方按相当、中性补判，仅限双方意向。');
+            }else{
+                summaries.push('暂缓判定 · '+goal+'，本楼无剩余骰。');
+                notes.push('谈判漏判，本楼骰序已用完，不另掷骰。');
+            }
+        }
+    }
+    for(const c of cases){
+        if(c.kind!=='thirdParty' || !c.hold || !c.reason)continue;
+        const line='暂缓判定 · '+c.reason+'。';
+        if(!summaries.includes(line)){
+            summaries.push(line);
+            notes.push('本机暂缓 · '+c.reason+'，不耗骰。');
+        }
+    }
+    if(summaries.length>1 && summaries[0].startsWith('本轮无需判定 · '))summaries.shift();
+}
+
 export function inspectVerdict(turn, record, local = false, floor = false, boundary) {
     const dice = floorDice(turn), summaries = [], notes = [], seen = new Set(), planned = [];
+    const covered=new Set();
     let cursor = 0, where = '', extrasSkipped = false;
     try {
         if (typeof record !== 'string' || !record.trim()) throw new RecordIssue('裁定记录为空。');
@@ -180,7 +231,11 @@ export function inspectVerdict(turn, record, local = false, floor = false, bound
                         continue;
                     }
                     const contest=checkBoundary(boundary,goal);
-                    if(contest?.kind==='opposed'){
+                    if(contest?.kind==='opposed' && contest.negotiation){
+                        fields[count-1]=negotiationGoal(contest);
+                        covered.add(pairKey(contest));
+                        notes.push('交涉仅判双方意向，不能替第三方作承诺。');
+                    }else if(contest?.kind==='opposed'){
                         fields[count-1]=contest.actor+'向'+contest.other+'施压争取谈判';
                         notes.push('仅判能否争取谈判，不同时裁定让步或效忠。');
                     }
@@ -226,6 +281,7 @@ export function inspectVerdict(turn, record, local = false, floor = false, bound
             }
         }
         where = '';
+        completeNegotiation(turn,boundary,summaries,notes,cursor,covered);
         if (!summaries.length) throw new RecordIssue('只说明跳过了附加分支，缺少本楼行动或无需判定记录。');
         if (extrasSkipped) notes.push('事件与 NPC 反应已略过，不占骰。');
         return {verdict:summaries,notes};
@@ -283,6 +339,7 @@ function replyReceipt(body, reasoning) {
 export function inspectReply(turn, message, item, type, boundary) {
     if (!(item?.body ?? message.mes)?.trim()) return {verdict:null,problem:'回复没有正文，本楼未锁定。',notes:[]};
     if (/<!--\s*LR(?:-|[a-f0-9]{16})/.test(item?.body)) return {verdict:null,notes:[],problem:'本次回复含多条裁定记录，本楼未锁定。'};
+    if(boundary)boundary=withNegotiation(boundary,item?.body??message.mes);
     const primary = item && inspectVerdict(turn,item.record,false,true,boundary);
     const marker = '<!--LR-' + turn.token;
     if (!item && message.mes.includes(marker)) return {verdict:null,problem:'本楼隐藏记录的分隔或结束标记不完整。',notes:[]};
@@ -319,6 +376,11 @@ export function inspectReply(turn, message, item, type, boundary) {
         if (reviewed.verdict) {
             primary.notes.push('检定说明单独复核：' + auditText(reviewed.verdict) + ' 隐藏记录仍有问题。');
         }
+    }
+    if(!primary){
+        const verdict=[],notes=[];
+        completeNegotiation(turn,boundary,verdict,notes,0,new Set());
+        if(verdict.length)return {verdict,notes};
     }
     return primary || {verdict:null,notes:[],problem:'本次回复未附可识别的本楼裁定，也没有可用于确认的新检定说明。'};
 }

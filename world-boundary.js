@@ -1,5 +1,7 @@
 import {collectBoundaryFacts} from './boundary-facts.js';
 import {snapshotFor,named,mainName} from './scene-data.js';
+import {startNegotiation,outside,visibleBody} from './negotiation.js';
+export {withNegotiation,negotiationGoal} from './negotiation.js';
 
 // Never attach the evidence index to chat metadata, a public prompt or a saved roll.
 const books=new WeakMap();
@@ -131,6 +133,7 @@ export function boundaryFor(ctx,index,player){
     scene.names=[...names].sort((a,b)=>b.length-a.length);
     scene.cases=text.split(/[。！？；\n]/).map(s=>detect(scene,s)).filter(Boolean).slice(0,5);
     const prior=ctx.chat.slice(0,Math.max(0,index)).findLast(m=>!m.is_user && !m.is_system);
+    startNegotiation(scene,text,prior?.mes,ctx.chat.slice(Math.max(0,index-4),index));
     // Only flag explicit new claims. Never grant permissions by repeating past prose.
     scene.warnings=unverified(scene,prior?.mes).filter(c=>!scene.cases.some(x=>x.reason===c.reason) &&
         (text.includes(c.actor) || /^(?:接着|继续|然后|下一步|他|她|我问他|我问她)/.test(text.trim()))).slice(0,1);
@@ -138,8 +141,7 @@ export function boundaryFor(ctx,index,player){
 }
 export function unverified(scene,mes){
     if(!scene || typeof mes!=='string')return [];
-    const visible=mes.replace(/<!--[\s\S]*?-->|<(story_prep|think|thinking|analysis|status_panel|details|reasoning)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
-    const body=visible.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i)?.[1]??visible;
+    const body=visibleBody(mes);
     const found=new Map();
     for(const part of body.slice(-12000).split(/[。！？；，\n]/)){
         if(!authority.test(part) && !secret.test(part) && !yieldVerb.test(part))continue;
@@ -159,6 +161,8 @@ export function boundaryPrompt(scene,classic=false){
     const cast=new Set(scene.cases.flatMap(c=>[c.actor,c.other]).filter(Boolean));
     const roles=[...cast].flatMap(n=>scene.people.get(n)?.role?[n+'='+scene.people.get(n).role.slice(0,19)]:[]);
     const contest=scene.cases.some(c=>c.kind==='opposed');
+    if(scene.cases.length===1 && scene.cases[0].negotiation)
+        return previously+'【谈判】'+[...roles,scene.cases[0].reason].join('，')+'。'+(classic?'用战列双方。':'对抗用opposed。');
     return previously+'【本机边界】'+[...roles,...scene.cases.map(c=>c.reason)].join('；')+'。未证实不掷骰、不记为事实。'+
         (contest?(classic?'用战写双方与交涉目标，非战斗。':'用opposed写who和opponent，双方各取d20。'):'');
 }
@@ -167,12 +171,23 @@ export function checkBoundary(scene,goal,declared){
     if(!scene)return null;
     const result=detect(scene,goal,declared);
     const short=compact(goal).split('／')[0];
+    const pair=scene.cases.find(c=>c.negotiation);
+    if(pair){
+        const denied=!inquiry.test(short) && outside(scene,pair,short,declared)[0];
+        if(denied)return denied;
+        if(!result?.hold && !/旁听|偷听|窃听|监听|打听|调查|核对|辨认|查验|记录|观察/.test(short) &&
+            /谈判|要价|开价|讨价|还价|交涉|签字|签约|谈妥|说服|让步|接受条件|达成协议|议价|磋商|施压|逼签/.test(short)){
+            const participants=matching(scene,short).map(h=>h.who);
+            if(participants.every(n=>[pair.actor,pair.other].includes(n)) &&
+                (!declared || ['玩家',pair.actor,pair.other].includes(alias(scene,declared))))return pair;
+        }
+    }
     const related=scene.cases.find(c=>c.kind===result?.kind && (!declared || ['玩家',c.actor].includes(alias(scene,declared))) &&
         (c.kind==='opposed'?c.other===result.other:c.subject===result.subject));
     if(related && !matching(scene,short).some(h=>h.who===result.actor))return related;
     if(result)return result;
     if(inquiry.test(short))return null;
-    return scene.cases.find(c=>c.kind==='opposed' && /交涉|争取谈判|施压|胁迫|威慑|逼|恐吓|威胁|让步|屈服|同意|答应|服从|交出|妥协|对抗/.test(short) ||
+    return scene.cases.find(c=>c.kind==='opposed' && !c.negotiation && /交涉|争取谈判|施压|胁迫|威慑|逼|恐吓|威胁|让步|屈服|同意|答应|服从|交出|妥协|对抗/.test(short) ||
         c.kind==='authority' && (short.includes(c.subject)||/调令|断供|强制封锁/.test(short)) ||
         c.kind==='knowledge' && short.includes(c.subject))??null;
 }
@@ -193,17 +208,26 @@ export function opposedCheck(scene,c){
     if(!rule)return {check:c};
     if(rule.hold)return {check:c,blocked:rule.reason};
     if(rule.kind!=='opposed')return {check:{...c,who:rule.actor}};
+    if(rule.negotiation && alias(scene,c.who)===rule.other && alias(scene,c.opponent)===rule.actor)
+        rule={...rule,actor:rule.other,other:rule.actor};
     if(c.opponent && alias(scene,c.opponent)!==rule.other)
         return {check:c,blocked:'交涉对象不符，不替对方作决定'};
     // Use recorded scores, not a spontaneously granted bonus, rank or advantage.
     return {check:{...c,kind:'opposed',who:rule.actor,opponent:rule.other,
-        attribute:'威慑',opponentAttribute:'意志',
+        attribute:rule.negotiation?'魅力':'威慑',opponentAttribute:'意志',
         score:10,rank:0,mod:0,opponentMod:0,mode:'normal',focus:false,skill:'',opponentSkill:''},contest:rule};
 }
 export function effectBoundary(scene,e,rolls){
     if(!scene)return '';
     const value=[e.name,e.value].filter(v=>typeof v==='string').join('');
     if(/撤销|失去|收回|解除|不再|拒绝|并未|未获/.test(value) || e.value===0)return '';
+    const pair=scene.cases.find(c=>c.negotiation && !c.pending);
+    if(pair){
+        const denied=outside(scene,pair,value,e.who)[0];
+        if(denied)return denied.reason;
+        if(/签约|签字|签署|签下|成交|接受条件|合同生效|达成协议/.test(value) &&
+            !rolls.some(r=>r.negotiation && r.success))return '谈判未成，不记为已签约';
+    }
     const claim=detect(scene,value,e.who);
     if(claim?.hold)return claim.reason;
     const tag=/权限|控制权|管辖|支配权|情报|已知信息|人脉|知情|指挥权|永久效忠|掌控|隶属/.test(value);

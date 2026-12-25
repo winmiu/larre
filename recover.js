@@ -25,7 +25,7 @@ export function recoverFloor(ctx,floor,profile){
     const copy=structuredClone(floor);
     const frame=prepareInline(ctx,copy,{...profile,reconcile:null},()=>{throw Error('原骰序不足，停止补记。');});
     if(frame.enrollment)throw Error('请先完成建档。');
-    const receipt=settleInline(copy,frame,item.record);
+    const receipt=settleInline(copy,frame,item.record,false,item.body);
     if(receipt.ledgerIssue)throw Error(receipt.ledgerIssue);
     const fixed={...report,body:stringHash(item.body),counts:receipt.counts,settled:true,partial:false};
     delete fixed.reason;delete fixed.rolls;

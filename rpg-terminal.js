@@ -116,7 +116,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     personality.setAttribute('aria-label','人物性格');home.append(personality);
     const renderPersonality=bindPersonality(root,getContext);
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
-    let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0;
+    let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0, loadedCard;
     function filterRows() {
         const query=filter.hidden ? '' : filter.value.trim().toLocaleLowerCase();
         let total=0;
@@ -230,11 +230,13 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     async function sync(force=false) {
         const ctx = getContext(), nextKey = getKey();
         const selected=getPages(), selection=selected.join(',');
-        if (!force && nextKey === key && selection === loadedSelection && !stale) return;
+        const card=ctx?.characters?.[ctx.characterId];
+        if (!force && nextKey === key && card===loadedCard && selection === loadedSelection && !stale) return;
         loadedSelection=selection;
         stale=false;
         const serial = ++revision;
-        if (nextKey !== key) { active = null; filter.value=''; records = []; tables = new Map(); }
+        if (nextKey !== key || card!==loadedCard) { active = null; filter.value=''; records = []; tables = new Map(); }
+        loadedCard=card;
         key = nextKey; snapshot = key ? ctx : null; partial = false; pending = Boolean(key);
         if(force && key)records=Object.values(visibleState(ctx,characterState(ctx,getProfile?.())).entries).filter(isCurrent);
         render();
@@ -242,6 +244,8 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         try {
             const result = await currentTables(ctx,selected);
             if (serial !== revision || getKey()!==key) return;
+            const current=getContext();
+            if(current?.characters?.[current.characterId]!==card){stale=true;return;}
             if(result.cast)rememberCast(ctx,result.cast);
             if(result.boundaries)rememberBoundaries(ctx,result.boundaries);
             tables = result.tables; partial = result.partial;

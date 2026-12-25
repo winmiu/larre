@@ -48,7 +48,7 @@ export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log, boun
         return excerpt(m.name || (m.is_user ? '玩家' : '角色'),40) + '：' + excerpt(m.mes,limit);
     });
     boundary??=boundaryFor(ctx,lastUser);
-    const messages = [{role:'system', content:[judgePrompt(turn, omittedNotes),boundaryPrompt(boundary,true)].filter(Boolean).join('\n')}, {role:'user', content:[...card, ...history].join('\n')}];
+    const messages = [{role:'system', content:[judgePrompt(turn, omittedNotes,boundary),boundaryPrompt(boundary,true)].filter(Boolean).join('\n')}, {role:'user', content:[...card, ...history].join('\n')}];
     const maxTokens = Math.max(JUDGE_TOKEN_LIMIT, 256 + 64 * floorDice(turn).length);
     const record = await requestJudgeText(ctx,cfg,messages,signal,maxTokens);
     if (!record || /^<think\b/i.test(record)) throw new JudgeConfigError('接口已返回，但没有最终裁定文本');

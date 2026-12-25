@@ -53,6 +53,11 @@ export function collectBoundaryFacts(entries,out=new Map()){
                 const n=cells.findIndex(v=>names.test(v)||aliases.test(v)),r=cells.findIndex(v=>roles.test(v));
                 if(n>=0){columns=r>=0?[n,r]:false;continue;}
                 const pair=columns??(cells.length===2 && /重要角色表/.test(e.comment||e.name)?[0,1]:null);
+                // A roster can identify someone without proving a job or mandate.
+                if(!pair && cells.length>=5 && /重要角色表/.test(e.comment||e.name) && /^(?:男|女|男性|女性|不详|未知)$/.test(cells[1])){
+                    const who=identifier(cells[0]);
+                    if(who && !out.has(who))out.set(who,blank());
+                }
                 if(pair && cells[pair[1]] && !/^(?:男|女|在场|离场|\d+岁?)$/.test(cells[pair[1]]))
                     add(out,identifier(cells[pair[0]]),{...blank(),role:valueOf(cells[pair[1]],36)});
                 continue;

@@ -3,10 +3,10 @@ import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun } from './run-log.js';
 import {personalityRecord} from './personality.js';
 import {floorExpression,settleTrait} from './expression.js';
-import {boundaryFor,boundaryPrompt,unverified} from './world-boundary.js';
+import {boundaryFor,boundaryPrompt,unverified,withNegotiation} from './world-boundary.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
-import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt } from './story-turn.js';
+import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt, classicForecast, confirmClassic } from './story-turn.js';
 import { budgetSlot, placeInChat, placeInText, presentIn, presetSlot, requestTag } from './delivery.js';
 import { workflowCandidates } from './workflow-position.js';
 import { judgeFloor, supportedProfiles } from './profile-judge.js';
@@ -14,7 +14,7 @@ import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry } from './floating-entry.js';
 import {selectedPages} from './rpg-sheets.js';
-import { prepareCampaign, prepareInline, settleInline, narration } from './rpg-host.js';
+import { prepareCampaign, prepareInline, settleInline, narration, confirmCampaign } from './rpg-host.js';
 import {readPlan} from './rpg-input.js';
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
@@ -438,13 +438,13 @@ function receiveInline(ctx, msg, id, pending) {
             if (!ctx.chatMetadata) persist();
             log('玩家档案已保存到本聊天。');
         }
-        const receipt = settleInline(turn, inline, record, true);
+        const receipt = settleInline(turn, inline, record, true, msg.mes);
         attachReceipt(msg, receipt);
         finishReconcile(receipt,pending.key);
         turn.campaign = receipt;
         delete turn.campaignIssue;
         pending.report.counts=receipt.counts;
-        if(receipt.rolls.some(r=>!r.skipped))log(record.use===1?'主楼确认沿用预判，本机已复算。':
+        if(receipt.rolls.some(r=>!r.skipped) && !receipt.notes.some(n=>/谈判漏判|与所报结果不符/.test(n)))log(record.use===1?'主楼确认沿用预判，本机已复算。':
             record.expected===undefined?'已按主楼提供的条件和本楼骰序计算。':'主楼所报成败与本机计算一致。');
         log(describeTurn(receipt),receipt.ledgerIssue?'notice':'info');
     } catch (error) {
@@ -492,6 +492,12 @@ function receiveVerdict(id, type) {
             if(display)msg.extra.display_text=display.body;
             ctx.updateMessageBlock?.(id,msg);
         }
+        if(pending.campaign.conditional && !foreignRecord && msg.mes.trim()){
+            pending.campaign=confirmCampaign(pending.campaign,pending.boundary,msg.mes);
+            pending.turn.campaign=pending.campaign;
+            pending.report.counts=pending.campaign.counts;
+            pending.log(describeTurn(pending.campaign));
+        }
         if (attachReceipt(msg,{...pending.campaign,...fields})) {
             finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report,pending.personality);
@@ -503,6 +509,11 @@ function receiveVerdict(id, type) {
     }
     if (pending.fixed) {
         finishPending();
+        if(pending.forecast && !foreignRecord && msg.mes.trim()){
+            pending.turn.verdict=confirmClassic(pending.turn,pending.boundary,msg.mes,pending.forecast);
+            pending.report.counts=classicCounts(pending.turn.verdict);
+            pending.log(pending.turn.verdict.join('\n'));
+        }
         saveAudit(msg,pending.turn,pending.turn.verdict);
         saveDiceReport(msg,pending.report,pending.personality);
         if(pending.personality && ctx.saveChat)Promise.resolve(ctx.saveChat()).catch(()=>pending.log('性格记录未保存到磁盘。','error'));
@@ -528,7 +539,7 @@ function receiveVerdict(id, type) {
                 const info = msg.swipe_info?.[i];
                 if (info && i !== msg.swipe_id) {
                     info.extra ??= {};
-                    const alternate = inspectVerdict(pending.turn,swipe.record,false,true,pending.boundary);
+                    const alternate = inspectVerdict(pending.turn,swipe.record,false,true,withNegotiation(pending.boundary,swipe.body));
                     saveAudit({mes:swipe.body,extra:info.extra},pending.turn,alternate.verdict,alternate.problem);
                 }
             }
@@ -666,7 +677,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const bounds=inline?.boundary??boundary??boundaryFor(ctx,index);
         const rule=boundaryPrompt(bounds,!plus);
         if(rule)log(rule);
-        const prompt=[!inline && !campaign && !turn.verdict && rule,hint.line && '【本楼行为】'+hint.line,basePrompt].filter(Boolean).join('\n');
+        const forecast=judged?classicForecast(turn,bounds):null;
+        const prompt=[!inline && !campaign && !turn.verdict && rule,hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
@@ -679,7 +691,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, inline, report, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
+        pendingVerdict = {turn, key, type, log, campaign, inline, report, forecast, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
