@@ -247,6 +247,7 @@
 @media (max-width:600px), (pointer:coarse) {
   #lr-settings-dialog[open] {
     max-width:calc(var(--lr-visible-width,100vw) - 16px) !important;
+    max-height:min(86vh,calc(var(--lr-visible-height,100vh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
     transform:none !important; margin:0 !important; box-sizing:border-box !important;
     right:auto !important; min-width:0 !important;
   }
@@ -325,6 +326,17 @@
 #lr-stats #lr-stat-save { background:#6a3d5f; color:white; border-color:transparent; }
 #lr-stats #lr-stat-status { margin-right:auto; flex:1; }
 #lr-stats footer button { flex:none; }
+@media (max-width:600px), (pointer:coarse) {
+  #lr-stats[open] {
+    box-sizing:border-box; min-width:0; min-height:0;
+    top:var(--lr-visible-top,0px); left:var(--lr-visible-left,0px);
+    bottom:calc(100% - var(--lr-visible-height,100%) - var(--lr-visible-top,0px));
+    right:calc(100% - var(--lr-visible-width,100%) - var(--lr-visible-left,0px));
+    max-width:calc(var(--lr-visible-width,100vw) - 20px);
+    max-height:calc(var(--lr-visible-height,100vh) - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  #lr-stats .lr-stats-body { min-height:0; }
+}
 @media(max-width:600px) {
   #lr-stats { font-size:16px; }
   #lr-stats :is(header,footer,.lr-stats-body) { padding:10px 12px; }
@@ -336,6 +348,11 @@
 @media(max-width:340px) {
   #lr-stats .lr-stat-grid { grid-template-columns:minmax(0,1fr); }
 }
+#lr-stats[data-lr-short] header { display:none; }
+#lr-stats[data-lr-short] footer { flex-wrap:nowrap; padding:4px 8px; gap:5px; }
+#lr-stats[data-lr-short] #lr-stat-status { flex:1; max-height:44px; overflow:auto; }
+#lr-settings-dialog[data-lr-short] .lr-banner { aspect-ratio:auto; min-height:0; padding-block:3px; }
+#lr-settings-dialog[data-lr-short] :is(#lr-clock,#lr-update,#lr-dialog-title) { display:none; }
 #larre-root #lr-dossier label { display:block; font-size:.9em; }
 #larre-root #lr-dossier textarea { display:block; box-sizing:border-box; width:100%; margin:5px 0 8px; padding:7px 9px; color:inherit; font:inherit; background:transparent; border:1px solid var(--lr-line); border-radius:7px; resize:vertical; }
 

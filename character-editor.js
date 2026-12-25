@@ -3,6 +3,7 @@ import {statRanges} from './rpg-engine.js';
 import {levelInfo,skillRank} from './rpg-rules.js';
 import {fieldPage,pages,selectedPages} from './rpg-sheets.js';
 import {actorStats,characterState,meters,playerFor,saveStats,statRule,statsKey} from './character-stats.js';
+import {sizeToViewport,keepFieldVisible} from './viewport.js';
 
 function element(tag,text,cls) {
     const el=document.createElement(tag);
@@ -40,6 +41,15 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
     ].join('');
     document.body.append(dialog);
     const q=s=>dialog.querySelector(s);
+    const body=q('.lr-stats-body');
+    function fitEditor() {
+        if(!dialog.hasAttribute('open'))return;
+        sizeToViewport(dialog);
+        keepFieldVisible(body);
+    }
+    window.addEventListener('resize',fitEditor);
+    window.visualViewport?.addEventListener('resize',fitEditor);
+    window.visualViewport?.addEventListener('scroll',fitEditor);
     const actor=q('#lr-actor'),custom=q('#lr-actor-name'),status=q('#lr-stat-status');
     const growth=q('#lr-auto-growth');
     const apply=q('#lr-stat-save'),cancel=q('#lr-stat-cancel'),skills=q('#lr-skills');
@@ -149,7 +159,8 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
             '跑团按属性和熟练加值结算。':'经典骰参考手动数值，自动成长仅用于跑团。');
         draw();
         try{dialog.showModal();}catch{dialog.setAttribute('open','');}
-        q('.lr-stats-body').scrollTop=0;
+        body.scrollTop=0;
+        fitEditor();
     }
     for(const button of buttons){
         button.insertAdjacentHTML('afterbegin','<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5h2m4 0h7m-13 6h7m4 0h2"/><circle cx="5.5" cy="5" r="2"/><circle cx="10.5" cy="11" r="2"/></svg>');

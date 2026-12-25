@@ -1,4 +1,5 @@
 import {bindRelease} from './release.js';
+import {compactViewport as compact,sizeToViewport,keepFieldVisible} from './viewport.js';
 
 function bindFloatingBall(ball, activate) {
     const key = 'larreDice.ball.position';
@@ -50,7 +51,6 @@ function movableWindow(dialog, handle) {
         const saved = JSON.parse(localStorage.getItem(key));
         if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) position = saved;
     } catch { /* Use the opening position. */ }
-    const compact = () => innerWidth <= 600 || window.matchMedia?.('(pointer: coarse)')?.matches;
     const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
     function place(x, y) {
         const width = dialog.offsetWidth, height = dialog.offsetHeight;
@@ -69,11 +69,7 @@ function movableWindow(dialog, handle) {
     }
     function restore() {
         if (!dialog.open) return;
-        const view=window.visualViewport;
-        if(compact()){
-            dialog.style.setProperty('--lr-visible-height',Math.round(view?.height||innerHeight)+'px');
-            dialog.style.setProperty('--lr-visible-width',Math.floor(view?.width||innerWidth)+'px');
-        }
+        sizeToViewport(dialog);
         place(position ? position.x * innerWidth : (innerWidth - dialog.offsetWidth) / 2,
               position ? position.y * innerHeight : Math.max(0,(innerHeight - dialog.offsetHeight) / 2));
     }
@@ -100,8 +96,12 @@ function movableWindow(dialog, handle) {
         e.preventDefault();
     });
     if (typeof ResizeObserver === 'function') new ResizeObserver(restore).observe(dialog);
-    window.addEventListener('resize', restore);
-    window.visualViewport?.addEventListener('resize',restore);
+    function resize() {
+        restore();
+        if(dialog.open && compact())keepFieldVisible(dialog.querySelector('#larre-root'));
+    }
+    window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize',resize);
     window.visualViewport?.addEventListener('scroll',()=>{if(compact())restore();});
     document.addEventListener('fullscreenchange', restore);
     return restore;

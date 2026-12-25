@@ -38,6 +38,7 @@ test('published notes and packaged version match the panel',()=>{
     assert.equal(installed.version,read('package.json').version);
     assert.equal(installed.notes,manifest.release_notes);
     assert.equal(newerRelease(manifest),null);
+    assert.deepEqual(newerRelease(manifest,'0.3.9'),installed);
 });
 test('update requires a higher stable numeric version from this project',()=>{
     for(const version of ['0.3.9','0.3.10','0.2.999','0.4.0-beta','1.x.2','2.0','2.0.0.0',null,{}])

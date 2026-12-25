@@ -1215,6 +1215,8 @@ function buildUI() {
         if(section.id==='lr-connection')renderJudgeControls();
         requestAnimationFrame(()=>{
             if(!section.open)return;
+            // A quick focus change may already have positioned the field above the keyboard.
+            if(section.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'))return;
             const offset=section.getBoundingClientRect().top-root.getBoundingClientRect().top;
             if(offset<0 || offset+Math.min(section.offsetHeight,root.clientHeight)>root.clientHeight)
                 root.scrollTop+=offset-4;
