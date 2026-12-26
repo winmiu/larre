@@ -1,6 +1,7 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun, logSettlement } from './run-log.js';
+import {installed as diceRelease} from './release.js';
 import {personalityRecord,storyQuote} from './personality.js';
 import {visibleBody} from './negotiation.js';
 import {reviewCare} from './rpg-care.js';
@@ -675,7 +676,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
     const profile = profileFor(cfg,key);
     const plus = profile.rpgMode === 'plus';
     if (plus && !selectedPages(profile).length) return;
-    const log = beginRun(cfg, key, generationNames[type] + ' · ' + mode, () => { persist(); renderRunLog(); });
+    const log = beginRun(cfg, key, generationNames[type] + ' · ' + mode + ' · v' + diceRelease.version, () => { persist(); renderRunLog(); });
     try {
         if (typeof ctx.setExtensionPrompt !== 'function') {
             log('未注入：当前酒馆没有提供提示词接口。', 'error');

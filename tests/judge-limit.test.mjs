@@ -12,6 +12,11 @@ test('RPG uses the same dedicated judge fixes and preserves the original ceiling
     globalThis.fetch=async(path,options)=>{
         const body=JSON.parse(options.body);
         limits.push(body.max_tokens);
+        if (limits.length<=2) {
+            assert.equal(body.json_schema.name,'dice_plan');
+            assert.ok(!body.json_schema.value.properties?.rows);
+            assert.doesNotMatch(body.messages[0].content,/rows 字符串数组/);
+        } else assert.equal(body.json_schema,undefined);
         return Response.json({choices:[{finish_reason:limits.length===1?'length':'stop',
             message:{content:JSON.stringify({skip:'问好'})}}]});
     };

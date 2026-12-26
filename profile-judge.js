@@ -1,5 +1,6 @@
 import { inspectVerdict, judgePrompt } from './story-turn.js';
-import { customJudge, mainJudge, judgeText, JudgeConfigError, JUDGE_TOKEN_LIMIT, judgeBudget, officialDeepSeek, checkCompletion } from './judge-api.js';
+import { customJudge, mainJudge, judgeText, JudgeConfigError, JUDGE_TOKEN_LIMIT, judgeBudget, officialDeepSeek, checkCompletion, briefDeepSeek } from './judge-api.js';
+import {sceneText,judgeMessages,structuredJudge,judgeRecord} from './judge-format.js';
 import { floorDice } from './scene-check.js';
 import {boundaryFor,boundaryPrompt} from './world-boundary.js';
 
@@ -8,7 +9,7 @@ export function supportedProfiles(ctx) {
     catch { return []; }
 }
 
-async function profileRequest(ctx, profileId, messages, signal, maxTokens, turn) {
+async function profileRequest(ctx, profileId, messages, signal, maxTokens, turn, format) {
     const profile = supportedProfiles(ctx).find(p => p.id === profileId);
     if (!profile) throw Error('所选酒馆连接不可用');
     // Older hosts use the active Custom credential, even for a different profile URL.
@@ -22,27 +23,30 @@ async function profileRequest(ctx, profileId, messages, signal, maxTokens, turn)
     const budget = judgeBudget(turn,['profile',profileId,provider,address,profile.model],maxTokens,official);
     // Preserve the finish reason when using DeepSeek. Other connections
     // retain their provider-specific message extraction.
-    const result = await ctx.ConnectionManagerRequestService.sendRequest(profileId, messages, budget.limit,
-        {signal, stream:false, includePreset:false, extractData:!official});
+    const schema = official && !profile.proxy && provider==='deepseek' && briefDeepSeek(profile.model)
+        ? structuredJudge(messages,turn,format) : null;
+    const result = await ctx.ConnectionManagerRequestService.sendRequest(profileId, schema?.messages ?? messages, budget.limit,
+        {signal, stream:false, includePreset:false, extractData:!official},
+        ...(schema?[{json_schema:schema.json_schema}]:[]));
     checkCompletion(result,budget);
     const first = result?.choices?.[0];
     return first ? judgeText(first.message?.content ?? first.text) : result;
 }
 
 function excerpt(value, limit) {
-    const text = String(value ?? '').replace(/<think\b[^>]*>[\s\S]*?(?:<\/think>|$)/gi, '').trim();
+    const text = sceneText(value);
     if (text.length <= limit) return text;
     const head = Math.floor(limit / 3);
     return text.slice(0,head) + '…' + text.slice(-(limit-head-1));
 }
 
-export async function requestJudgeText(ctx, cfg, messages, signal, maxTokens, turn) {
+export async function requestJudgeText(ctx, cfg, messages, signal, maxTokens, turn, format) {
     let result;
-    if (cfg.judgeRoute === 'main') result = await mainJudge(ctx,messages,signal,maxTokens,turn);
-    else if (cfg.judgeRoute === 'custom') result = await customJudge(ctx,cfg,messages,signal,maxTokens,turn);
-    else if (cfg.judgeRoute === 'profile') result = await profileRequest(ctx,cfg.judgeProfileId,messages,signal,maxTokens,turn);
+    if (cfg.judgeRoute === 'main') result = await mainJudge(ctx,messages,signal,maxTokens,turn,format);
+    else if (cfg.judgeRoute === 'custom') result = await customJudge(ctx,cfg,messages,signal,maxTokens,turn,format);
+    else if (cfg.judgeRoute === 'profile') result = await profileRequest(ctx,cfg.judgeProfileId,messages,signal,maxTokens,turn,format);
     else throw Error('所选酒馆连接不可用');
-    return judgeText(typeof result === 'string' ? result : result?.content).trim().replace(/^(?:<think\b[^>]*>[\s\S]*?<\/think>\s*)+/i, '').trim();
+    return judgeRecord(judgeText(typeof result === 'string' ? result : result?.content),turn,format);
 }
 
 export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log, boundary) {
@@ -57,12 +61,10 @@ export async function judgeFloor(ctx, cfg, turn, omittedNotes, signal, log, boun
         return excerpt(m.name || (m.is_user ? '玩家' : '角色'),40) + '：' + excerpt(m.mes,limit);
     });
     boundary??=boundaryFor(ctx,lastUser);
-    const messages = [{role:'system', content:[judgePrompt(turn, omittedNotes,boundary),boundaryPrompt(boundary,true)].filter(Boolean).join('\n')}, {role:'user', content:[...card, ...history].join('\n')}];
+    const messages = judgeMessages([judgePrompt(turn, omittedNotes,boundary),boundaryPrompt(boundary,true)].filter(Boolean).join('\n'), [...card, ...history].join('\n'));
     const maxTokens = Math.max(JUDGE_TOKEN_LIMIT, 256 + 64 * floorDice(turn).length);
     const record = await requestJudgeText(ctx,cfg,messages,signal,maxTokens,turn);
-    if (!record || /^<think\b/i.test(record)) throw new JudgeConfigError('接口已返回，但没有最终裁定文本');
-    const fence = /^`{3}[^\r\n`]*\r?\n([\s\S]*?)\r?\n`{3}$/.exec(record);
-    const review = inspectVerdict(turn,(fence?.[1] ?? record).trim(),true,true,boundary);
+    const review = inspectVerdict(turn,record,true,true,boundary);
     for (const note of review.notes) log?.(note);
     if (!review.verdict) {
         for (const line of review.checked ?? []) log?.('此项已核对，整楼尚未锁定：' + line);
