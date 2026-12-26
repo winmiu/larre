@@ -33,6 +33,8 @@ export const sheets = [
 ];
 const names = new Map(sheets.flatMap(([,id,name]) => [[name,id],['sheet_' + id,id]]));
 names.set('派系声望表','faction_reputation');
+for(const [name,id] of Object.entries({全局数据表:'world_status',主角信息表:'protagonist_status',主角技能表:'skills',
+    背包物品表:'inventory',重要角色表:'companion'}))names.set(name,id);
 const fields = new Map(sheets.flatMap(([,id,,list]) => list.split(' ').map(field => [field,id])));
 export const fieldSheet = field => fields.get(field);
 export function selectedPages(profile) {
@@ -50,17 +52,28 @@ const meterTypes = {
     疲劳:'survival',水分:'survival',饱食:'survival',伤势:'survival',伤口:'survival',流血:'survival',疼痛:'survival',
     状态:'survival',关系:'relationships',信任:'relationships',物品:'inventory',背包:'inventory',物品栏:'inventory',仓储:'warehouse'
 };
+// Display current card data only. Nested records keep their owner and item
+// path; descriptions, private notes and arbitrary object contents stay out.
+const containers={物品:'inventory',背包:'inventory',物品栏:'inventory',仓储:'warehouse',伤口:'survival',伤势:'survival',
+    状态:'survival',关系:'relationships',属性:'protagonist_status',基础属性:'protagonist_status',技能:'skills'};
+const detailKeys=/^(?:名称|姓名|物品名称|数量|总数|件数|剩余|部位|伤型|程度|伤情|严重度|强度|等级|类型|类别|数值|当前值|值|关系|关系值|亲密度|关系类型|称谓|熟练度|剩余时间|持续时间|已处理|已包扎|已上药|是否止血|治疗状态|治疗情况|处理情况|装备状态|状态|好感度|信任度|信任|疼痛|流血|耐久|在场)$/;
 export function nativeMeters(ctx,selected) {
     const {data}=snapshotFor(ctx);
     const result = new Map();
-    function visit(object,path) {
+    let budget=16000;
+    function visit(object,path,container=null) {
         if (!object || typeof object !== 'object' || path.length>12) return;
         for (const [raw,child] of Object.entries(object)) {
+            if(--budget<0)break;
+            if(/^(?:_|秘密|隐藏|隐私|秘闻|剧透|后台|未公开|private|secret|hidden)/i.test(raw))continue;
             const k=canonical(raw),value=Array.isArray(child)&&child.length===2&&typeof child[1]==='string'?child[0]:child;
-            if (value && typeof value==='object') { visit(value,[...path,k]); continue; }
-            const parent=path.at(-1);
-            const container=['物品','背包','物品栏','仓储','伤口','伤势','状态','关系'].includes(parent)?parent:null;
-            const sheet = container?meterTypes[container]:Object.hasOwn(meterTypes,k) && meterTypes[k];
+            if (value && typeof value==='object') {
+                const next=container??(Object.hasOwn(containers,k)?{id:containers[k],depth:path.length+1}:null);
+                visit(value,[...path,k],next);
+                continue;
+            }
+            if(container && path.length>container.depth && !detailKeys.test(k))continue;
+            const sheet = container?.id??(Object.hasOwn(meterTypes,k) && meterTypes[k]);
             if (!sheet || (selected && !selected.includes(sheetPage(sheet))) || value == null || value === '' || !['string','boolean','number'].includes(typeof value)) continue;
             const rows = result.get(sheet) ?? [];
             rows.push([path.join(' / '),k,typeof value==='boolean' ? (value?'是':'否') : value]);
@@ -89,70 +102,165 @@ function add(output,id,headers,rows) {
         block.rows.push(cells); block.seen.add(key);
     }
 }
-export function collectTables(entries, output = new Map(),selected) {
-    function include(id,headers,rows) {
-        if (!selected || selected.includes(sheetPage(id))) add(output,id,headers,rows);
+const rosterFields=[/^(姓名|名字|名称|角色名|人物名)$/, /^(在场状态|在场|是否在场)$/, /^(所在地点|地点|位置)$/, /^(人际关系|关系)$/];
+const present=s=>/^(在场|是|true|1)$/i.test(s);
+function include(output,selected,id,headers,rows,roster=false){
+    if(!id || (selected && !selected.includes(sheetPage(id))) || !Array.isArray(headers))return;
+    if(id==='companion' && (roster || headers.some(h=>/过往经历|交互选项|外貌特征|穿着打扮/.test(h)))){
+        const keys=headers.map(v=>String(v??'').trim());
+        const columns=rosterFields.map(re=>keys.findIndex(k=>re.test(k)));
+        if(columns[0]<0)return;
+        const keep=columns.filter(i=>i>=0);
+        // A malformed or shifted row could move a hidden column into a visible one.
+        const safe=rows.filter(r=>Array.isArray(r) && r.length===keys.length && String(r[columns[0]]??'').trim())
+            .map(r=>keep.map(i=>r[i]));
+        add(output,id,keep.map(i=>keys[i]),safe);
+        if(columns[1]>=0)for(const block of output.get(id)??[]){
+            const i=block.headers.findIndex(k=>rosterFields[1].test(k));
+            if(i>=0)block.rows.sort((a,b)=>Number(present(b[i]))-Number(present(a[i])));
+        }
+    }else add(output,id,headers,rows);
+}
+function readDocument(doc,output,selected){
+    for(const [key,tab] of Object.entries(doc?.chatSheets??doc??{})){
+        if(!Array.isArray(tab?.content))continue;
+        const roster=/重要角色表/.test(tab.name)||/重要角色表/.test(key);
+        const id=roster?'companion':identify(tab.name)||identify(key);
+        include(output,selected,id,tab.content[0],tab.content.slice(1),roster);
     }
+}
+function overlay(output,updates,source){
+    for(const [id,blocks] of updates)output.set(id,blocks.map(block=>({...block,source})));
+    return output;
+}
+// Overlay one selected branch only. Do not append old rows to a fresh snapshot.
+export function collectAcuSnapshot(doc,output=new Map(),selected){
+    const fresh=new Map();
+    readDocument(doc,fresh,selected);
+    return overlay(output,fresh,'ACU');
+}
+function markdownCells(line){
+    line=line.replace(/^\s*#{1,6}\s*重要角色表\s*(?=\|)/,'');
+    if(!/^\s*\|/.test(line))return null;
+    const cells=line.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(s=>s.replace(/\\\|/g,'|').trim());
+    return cells.every(c=>/^:?-{2,}:?$/.test(c))?null:cells;
+}
+const published=e=>e && e.enabled!==false && !e.disable && !e.disabled && !e.extensions?.disable &&
+    !e.extensions?.disabled && !e.hidden && !e.private;
+export function collectTables(entries, output = new Map(),selected) {
+    if(selected && !selected.length)return output;
+    // Split exports have one header and independently ordered row entries.
+    // Never join rows to a header from a different book or card.
+    const parts=new Map();
     for (const e of Object.values(entries ?? {})) {
-        if (!e || e.enabled === false || e.disable || e.extensions?.disable) continue;
+        if (!published(e))continue;
         const name = String(e.name || e.comment || '');
         const content = String(e.content || '').trim();
         if (!content || name.includes('索引')) continue;
+        const split=String(e.comment||e.name||'').trim().match(/^(.*ACU-CustomExport-重要角色表)-(表头|\d+)$/i);
+        if(split){
+            const group=parts.get(split[1])??new Map();
+            group.set(split[2],content.split(/\r?\n/).map(markdownCells).filter(Boolean));
+            parts.set(split[1],group);
+            continue;
+        }
         const brace = content.indexOf('{');
         if (brace >= 0 && /"chatSheets"|"sheet_/.test(content)) {
             try {
                 const doc = JSON.parse(content.slice(brace,content.lastIndexOf('}') + 1));
-                for (const [key,tab] of Object.entries(doc.chatSheets ?? doc)) {
-                    if (Array.isArray(tab?.content)) include(identify(key) || identify(tab.name),tab.content[0],tab.content.slice(1));
-                }
+                readDocument(doc,output,selected);
             } catch { /* A text entry may contain a JSON example and Markdown tables. */ }
         }
         if (!content.includes('|')) continue;
-        let id = identify(name), rows = [];
-        const flush = () => { if (rows.length > 1) include(id,rows[0],rows.slice(1)); rows = []; };
+        let title=name,rows=[];
+        const flush = () => {
+            if(rows.length)include(output,selected,identify(title)||identify(name),rows[0],rows.slice(1),/重要角色表/.test(title+name));
+            rows=[];
+        };
         for (const line of content.split(/\r?\n/)) {
             const h = /^\s*#{1,6}\s+(.+)/.exec(line);
-            if (h) { flush(); id = identify(h[1]) || identify(name); continue; }
+            if (h) { flush(); title=h[1]; continue; }
             if (!/^\s*\|/.test(line)) { flush(); continue; }
-            const cells = line.trim().replace(/^\||\|$/g,'').split(/(?<!\\)\|/).map(s=>s.replace(/\\\|/g,'|').trim());
-            if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells);
+            const cells=markdownCells(line);
+            if(cells)rows.push(cells);
         }
         flush();
+    }
+    for(const group of parts.values()){
+        const [headers,...lead]=group.get('表头')??[];
+        if(!headers)continue;
+        group.delete('表头');
+        const rows=[...lead,...[...group].sort(([a],[b])=>Number(a)-Number(b)).flatMap(([,r])=>r)];
+        include(output,selected,'companion',headers,rows,true);
     }
     return output;
 }
 
-export async function currentTables(ctx,selected) {
-    const output = new Map();
-    if (selected && !selected.length) return {tables:output,partial:false};
+export async function currentTables(ctx,selected,force=false) {
+    const output=new Map(),books=new Map();
     const cards = ctx.groupId
         ? (ctx.groups?.find(g=>String(g.id)===String(ctx.groupId))?.members ?? []).map(avatar=>ctx.characters?.find(c=>c.avatar===avatar)).filter(Boolean)
         : [ctx.characters?.[ctx.characterId]].filter(Boolean);
     const cast=new Map(),boundaries=new Map();
-    for (const card of cards){
-        collectCast(card.data?.character_book?.entries,cast);
-        collectRpgEvidence(card.data?.character_book?.entries,boundaries);
-        collectTables(card.data?.character_book?.entries,output,selected);
+    function read(entries){
+        const active=Object.values(entries??{}).filter(published);
+        collectCast(active,cast);
+        // The roster can signal presence, but its private columns are not
+        // sources for the judge's biographical or authority hints.
+        collectRpgEvidence(active.filter(e=>!/-ACU-(?:CustomExport-重要角色表-|ReadableDataTable)/i.test(e.comment||e.name)),boundaries);
+        return collectTables(active,new Map(),selected);
     }
+    function link(name,target){
+        if(typeof name!=='string' || !name.trim())return;
+        if(!books.has(name))books.set(name,new Set());
+        books.get(name).add(target);
+    }
+    // Replacing a card's embedded table must not erase another group member.
+    const owners=cards.map(card=>{
+        const tables=overlay(new Map(),read(card.data?.character_book?.entries),'内嵌世界书');
+        link(card.data?.extensions?.world,tables);
+        return tables;
+    });
     const helper = globalThis.TavernHelper;
-    const books = new Set([ctx.chatMetadata?.world_info,...cards.map(c=>c.data?.extensions?.world)].filter(Boolean));
     let partial = false;
-    if (!ctx.groupId && helper?.getCharWorldbookNames) {
+    if (!ctx.groupId && owners.length && helper?.getCharWorldbookNames) {
         try {
             const linked = await helper.getCharWorldbookNames('current');
-            for (const n of [linked?.primary,...(linked?.additional ?? [])]) if (n) books.add(n);
+            for (const n of [linked?.primary,...(linked?.additional ?? [])])link(n,owners[0]);
         } catch { partial = true; }
     }
-    for (const name of books) {
+    const chatBook=new Map();
+    link(ctx.chatMetadata?.world_info,chatBook);
+    const fresh=force===true && typeof ctx.getRequestHeaders==='function' &&
+        /^https?:$/.test(globalThis.window?.location?.protocol) && typeof globalThis.fetch==='function';
+    for (const [name,targets] of books) {
         try {
             let book;
-            if (typeof ctx.loadWorldInfo === 'function') book = await ctx.loadWorldInfo(name);
+            // A manual refresh may bypass SillyTavern's in-memory book cache,
+            // but never overwrite it or send credentials to a different origin.
+            if(fresh){
+                try{
+                    const response=await fetch('/api/worldinfo/get',{method:'POST',headers:ctx.getRequestHeaders(),
+                        body:JSON.stringify({name}),cache:'no-cache',mode:'same-origin',signal:globalThis.AbortSignal?.timeout?.(8000)});
+                    if(response.ok){
+                        const data=await response.json();
+                        if(data?.entries && typeof data.entries==='object')book=data;
+                    }
+                }catch{ /* Fall back to the host's current copy. */ }
+                if(!book)partial=true;
+            }
+            if (!book && typeof ctx.loadWorldInfo === 'function'){
+                try{book=await ctx.loadWorldInfo(name);}catch{partial=true;}
+            }
             if (!book && helper?.getWorldbook) book = await helper.getWorldbook(name);
             if (!book) { partial = true; continue; }
-            collectCast(book.entries && typeof book.entries !== 'function' ? book.entries : book,cast);
-            collectRpgEvidence(book.entries && typeof book.entries !== 'function' ? book.entries : book,boundaries);
-            collectTables(book.entries && typeof book.entries !== 'function' ? book.entries : book,output,selected);
+            const tables=read(Array.isArray(book)?book:book.entries??book);
+            for(const target of targets)overlay(target,tables,target===chatBook?'聊天世界书':'关联世界书');
         } catch { partial = true; }
     }
+    for(const owner of owners)for(const [id,blocks] of owner){
+        output.set(id,[...output.get(id)??[],...blocks]);
+    }
+    for(const [id,blocks] of chatBook)output.set(id,blocks);
     return {tables:output,partial,cast,boundaries};
 }

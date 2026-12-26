@@ -8,9 +8,9 @@ import { auditText, briefVerdict, floorDice } from './scene-check.js';
 import {pages,selectedPages,fieldPage} from './rpg-sheets.js';
 import {campaignScope} from './rpg-scope.js';
 import {dossierFor, queueDossier} from './rpg-dossier.js';
-import {characterState} from './character-stats.js';
+import {characterState,terminalRows} from './character-stats.js';
 import {bindStats} from './character-editor.js';
-import {conditionText,isCurrent} from './condition.js';
+import {conditionText} from './condition.js';
 import {classicCounts, reportText, reportPoolText, rollCounts} from './dice-report.js';
 
 function bindTabs(root, showLog) {
@@ -249,7 +249,7 @@ export function setupCampaignPanel(root, handlers) {
         const state = visibleState(context,characterState(context,p));
         refreshTerminal(state);
         const scope=campaignScope(p);
-        const entries = Object.values(state.entries).filter(e=>scope.allowsField(e.field)&&isCurrent(e));
+        const entries = terminalRows(state).current.filter(e=>scope.allowsField(e.field));
         sheet.textContent=pages.map(([id,title])=>{
             const lines=entries.filter(e=>fieldPage(e.field)===id).map(e=>e.who+' · '+(e.name===e.field?'':e.field+' / ')+e.name+'　'+conditionText(e));
             return lines.length?'【'+title+'】\n'+lines.join('\n'):'';

@@ -159,9 +159,11 @@
 #larre-root .lr-tabs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); border-bottom: 1px solid var(--lr-line); }
 #larre-root .lr-trait-head:not([hidden]) { display:flex; gap:10px; align-items:center; justify-content:space-between; }
 #larre-root .lr-trait-head select { flex:1; min-width:0; min-height:36px; border-radius:8px; border:1px solid var(--lr-edge); padding:4px 8px; }
-#larre-root .lr-trait-current { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; margin:8px 0; padding:6px 9px; border-radius:8px; background:var(--lr-tint); font-size:.9em; line-height:1.45; }
+#larre-root .lr-trait-current:not([hidden]) { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 8px; margin:8px 0; padding:8px 10px; border-radius:8px; border-inline-start:3px solid var(--lr-highlight); background:var(--lr-tint); font-size:.92em; line-height:1.45; }
 #larre-root .lr-trait-current b { white-space:nowrap; font-variant-numeric:tabular-nums; }
-#larre-root .lr-trait-current span { flex:1 1 10em; min-width:0; overflow-wrap:anywhere; }
+#larre-root .lr-trait-current > span { flex:1 1 10em; min-width:0; overflow-wrap:anywhere; }
+#larre-root .lr-trait-current > .lr-trait-results { flex:1 0 100%; min-width:0; border-radius:6px; padding:0 8px; background:var(--lr-control); }
+#larre-root .lr-trait-current > small.lr-help { flex-basis:100%; margin:1px 0; overflow-wrap:anywhere; }
 #larre-root .lr-trait-card { margin:10px 0; padding:10px 12px; border-radius:10px; background:var(--lr-control); line-height:1.65; white-space:pre-wrap; }
 #larre-root #lr-personality strong { display:block; font-size:.92em; margin-bottom:4px; color:var(--lr-highlight); }
 #larre-root .lr-trait-history summary { padding:9px 0; cursor:pointer; }
@@ -196,6 +198,9 @@
 #larre-root #lr-home { max-height: 48vh; max-height: 48dvh; }
 #larre-root .lr-terminal-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; }
 #larre-root .lr-terminal-tools > span { margin-right:auto; }
+#larre-root .lr-data-feedback:not([hidden]) { display:block; margin:5px 0 8px; line-height:1.5; overflow-wrap:anywhere; }
+#larre-root .lr-entry-source { display:block; margin:1px 0 0; font-variant-numeric:tabular-nums; }
+#larre-root .lr-app-detail :is(.lr-reference,.lr-archive) summary { overflow-wrap:anywhere; font-size:.93em; }
 #larre-root .lr-app-grid { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:4px 6px; margin-top:8px; }
 #larre-root .lr-app-grid button { display:grid; justify-items:center; align-content:center; gap:5px; min-height:59px; font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; }
 #larre-root .lr-app-grid i { display:grid; place-items:center; width:28px; height:28px; border-radius:9px; background:color-mix(in srgb,var(--lr-accent) 12%,transparent); color:var(--lr-accent); font-size:15px; }

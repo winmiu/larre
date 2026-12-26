@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {rpgExpression,settleRpgTrait} from '../rpg-traits.js';
 import {personalityRecord,rpgTraitView} from '../personality.js';
-import {traitSources} from '../rpg-traits.js';
+import {traitSources,traitAuditTerms} from '../rpg-traits.js';
 import {cardMeters} from '../scene-data.js';
 import {stringHash} from '../reply-audit.js';
 
@@ -136,13 +136,15 @@ test('scenario aliases stay local and a miss cannot appoint an untested replacem
     const t={token};
     const h=start(ctx,t,()=>.99).hint;
     assert.equal(h.who,'店长');assert.equal(h.check.trait,'极度好胜');assert.equal(h.check.hit,false);
-    assert.equal(h.check.items.length,1);assert.match(h.line,/不以「好胜」主导/);
+    assert.equal(h.check.items.length,1);assert.equal(h.check.hit,false);
+    assert.match(h.line,/本次收住/);assert.doesNotMatch(h.line,/好胜/);
     assert.doesNotMatch(h.line,/精明|偶尔冲动/);
     assert.doesNotMatch(JSON.stringify(t),/陈知|尚未公开/);
     assert.match(traitSources(ctx,1),/世界书性格 1 人.*ACU 在场 1 人.*交互名单 1 人/);
     assert.deepEqual(start(ctx,t,noDraw).hint,h);
     const hit=start(ctx,{token},()=>0).hint;
-    assert.equal(hit.check.rate,h.check.rate);assert.match(hit.line,/体现「极度好胜」/);
+    assert.equal(hit.check.rate,h.check.rate);assert.match(hit.line,/体现「好胜」/);
+    assert.equal(hit.check.trait,'极度好胜');
     ctx.chat[1]=user('我对医生说：“你能帮忙吗？”');
     assert.equal(start(ctx,{token},noDraw).hint.line,'');
     ctx.chat[1]=user('我自己睡下了。');
@@ -288,7 +290,7 @@ test('a different hit cannot bring a missed motive back via the last decision',(
     ctx.chat.push({mes:'江月收走了钥匙。',extra:{larrePersonality:prior}},user('我接着当众拒绝江月的安排。'));
     const next=values=>start(ctx,{token:'abcd000000000000'},()=>values.shift()).hint;
     const h=next([.99,.01]);
-    assert.match(h.line,/不以「控制欲」主导/);
+    assert.match(h.line,/自行选择/);assert.doesNotMatch(h.line,/控制欲/);
     assert.match(h.line,/体现「爱面子」/);
     assert.doesNotMatch(h.line,/收走钥匙/);
     assert.match(next([.01,.01]).line,/收走钥匙/);
@@ -306,4 +308,39 @@ test('selected reply, skip and unrelated scene do not inherit an older hit',()=>
     ctx.chat.push(user('我接着问江月。'));
     assert.doesNotMatch(start(ctx,{token},()=>.1).hint.line,/收好信/);
     ctx.chat[2].mes='已改';assert.equal(rpgTraitView({...ctx,chat:ctx.chat.slice(0,4)},'江月').status,undefined);
+});
+
+test('an old skipped floor retries after the cast loads; a miss stays locked and its trait is absent from the cue',()=>{
+    const ctx=chat('我望着她流下泪来。',{name:'小镇模拟器',data:{character_book:{entries:[]}}});
+    ctx.chat.unshift({mes:'陈青走到你面前。<status_panel>当前互动人物列表\n[陈青|在场]</status_panel>'});
+    const t={token,campaign:{locked:true}};
+    assert.equal(start(ctx,t,noDraw).hint.line,'');
+    assert.ok(t.rpgTraitSkip);
+    ctx.characters[0].data.character_book.entries.push({content:'姓名：陈青\n性格：极度控制欲32%；听到钟声时沉默'});
+    const {hint}=start(ctx,t,()=>.98);
+    assert.equal(hint.who,'陈青');
+    assert.equal(hint.check.items.length,1);
+    assert.equal(hint.check.rate,32);
+    assert.equal(hint.check.roll,99);
+    assert.match(hint.check.basis,/当面回应/);
+    assert.doesNotMatch(hint.line,/控制欲|沉默/);
+    assert.match(hint.line,/自行选择/);
+    assert.ok(traitAuditTerms(ctx,1,hint,cardMeters(ctx,1)).includes('控制欲'));
+    assert.equal(t.rpgTraitSkip,undefined);
+    assert.deepEqual(start(ctx,structuredClone(t),noDraw).hint,hint);
+    assert.deepEqual(t.campaign,{locked:true});
+});
+
+test('an exchange can select a single eligible facet, never a whole list or an absent bystander',()=>{
+    const ctx=chat('我把委托书推回给他。',{name:'小镇模拟器',data:{character_book:{entries:[
+        {content:'姓名：方青\n性格：伪善、极度控制欲、好面子；遇到大雨时发怒'},
+        {content:'姓名：柯宁\n性格：谨慎'},
+    ]}}});
+    ctx.chat.unshift({mes:'柯宁刚离开。方青坐在对面。<status_panel>当前互动人物列表\n[方青|在场]</status_panel>'});
+    let n=0;
+    const h=start(ctx,{token},()=>{n++;return 0;}).hint;
+    assert.equal(n,1);assert.equal(h.who,'方青');assert.equal(h.check.items.length,1);
+    assert.doesNotMatch(h.line,/发怒|谨慎|极度/);
+    ctx.chat[0].mes='方青和柯宁在你面前坐下。<status_panel>当前互动人物列表\n[方青|在场]\n[柯宁|在场]</status_panel>';
+    assert.equal(start(ctx,{token},noDraw).hint.line,'');
 });

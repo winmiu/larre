@@ -284,6 +284,41 @@ test('final chat-completion request includes edits once, with no extra call or m
     assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 0 处/);
 });
 
+test('before mounting the drawer, a missed trait is logged separately from the card and survives stop',async()=>{
+    const key='char:demo.png:demo',p={rpgMode:'plus',rpgJudge:false,events:[],reactions:[]};
+    const cfg={chatProfiles:{[key]:p},enabledChats:{[key]:true}},events=new EventEmitter();
+    let saved=0;
+    const ctx={...scene(),chat:[action('我拒绝方青的安排。')],chatId:'demo',characterId:0,mainApi:'openai',
+        characters:[{avatar:'demo.png',name:'港口模拟器',data:{extensions:{world:'test'}}}],
+        loadWorldInfo:async()=>({entries:[{content:'姓名：方青\n性格：极度控制欲0%'}]}),
+        eventTypes:{GENERATE_AFTER_DATA:'assembled',CHAT_COMPLETION_SETTINGS_READY:'out',GENERATION_STOPPED:'stop'},
+        eventSource:events,extensionSettings:{larre_winmiu_v1:cfg},saveChat(){saved++;},
+        generateRaw(){assert.fail('extra API');},saveSettingsDebounced(){},setExtensionPrompt(k,v){this.slot=v;}};
+    globalThis.document=Object.assign(new EventTarget(),{readyState:'loading',scripts:[]});
+    globalThis.SillyTavern={getContext:()=>ctx};
+    (await import('../index.js?before-mount')).onActivate();
+    const generate=async()=>{
+        const request=structuredClone(ctx.chat);
+        await globalThis.LarreDiceIndependentInterceptor(request,8192,()=>assert.fail('aborted'),'normal');
+        const turn=ctx.chat[0].extra.larreDiceFloorV2;
+        assert.equal(turn.rpgTrait.stage,'prepared');
+        const data={prompt:[{role:'system',content:'极度控制欲'},{role:'system',content:ctx.slot},{role:'user',content:request[0].mes}]};
+        events.emit('assembled',data,false);
+        const out={type:'normal',messages:data.prompt};events.emit('out',out);
+        assert.equal(turn.rpgTrait.stage,'sent');
+        assert.equal(out.messages.map(m=>m.content).join('').split('控制欲').length,2);
+        assert.match(JSON.stringify(cfg.runLogs[key][0]),/「控制欲」larre 内 0 处，其他部分 1 处/);
+        return turn;
+    };
+    const floor=await generate(),roll=floor.rpgTrait.result.check.roll;
+    events.emit('stop');
+    assert.equal(saved,1);
+    assert.equal(floor.rpgTrait.stage,'stopped');
+    assert.match(rpgTraitView(ctx,'方青').status,/生成已停止/);
+    assert.equal((await generate()).rpgTrait.result.check.roll,roll);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/沿用本楼骰点/);
+});
+
 test('RPG continuation retains only verified evidence from the same reply and fills a missing swipe slot',async()=>{
     const key='char:demo.png:demo',p={rpgMode:'plus',rpgJudge:false,events:[],reactions:[]};
     const cfg={chatProfiles:{[key]:p},enabledChats:{[key]:true}},events=new EventEmitter();

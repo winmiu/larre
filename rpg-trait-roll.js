@@ -1,3 +1,4 @@
+import {stringHash} from './reply-audit.js';
 // Only original character wording can enter the list of candidates.
 const intro=/^(?:只有|仅在|唯有|一旦|每当|如果|倘若|若是|若|当|面对|遇到|遇见|遭遇|遭到|逢|(?:only\s+)?(?:when|if|whenever|under)\b)/i;
 function splitCondition(s){
@@ -105,7 +106,7 @@ function signal(trait,scene,topic){
     // A change to an existing arrangement is evidence for one response,
     // not proof that the player is disobeying, or that the NPC knows yet.
     if(topic && !/^(?:无|没|不|缺乏|并非|没有)/.test(key)){
-        const planning=/谨慎|审慎|细心|周到|负责|尽责|固执|执拗|死板|灵活|变通|控制欲|掌控欲|支配欲|独断|专断|喜欢掌控/.test(key);
+        const planning=/谨慎|审慎|细心|周到|负责|尽责|固执|执拗|死板|灵活|变通/.test(key);
         const care=/^(?:照料|饮食)$/.test(topic) && /体贴|心软|关心|善解人意|冷漠|冷淡|富有同情|细致|耐心/.test(key);
         const promise=/^(?:任务|交易|出行)$/.test(topic) && /守信|重诺|信守|守时|重承诺/.test(key);
         if(planning || care || promise)return {key:'安排变化',weight:10,reason:topic+'安排有变'};
@@ -190,6 +191,23 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
         if(response){
             response.proof={reason:'当面问答'};
             chosen.push(response);
+        }
+    }
+    // A clear interaction can call for a reaction even if the author used
+    // words not in our small set of links. Sample ONE eligible facet.
+    // Intensity affects only the later probability, never this selection.
+    if(!chosen.length && selection?.interaction && !selection.repeated){
+        const use=selection.recent??[];
+        const pool=ranked.filter(r=>r.trait.length<=24 && !/[。；<>|]|(?:必须|绝对|禁止|不得|不能|永远|只会|从来不)/.test(r.trait));
+        const rank=r=>{
+            const count=use.reduce((sum,items,i)=>sum+(items.some(item=>item.trait && root(item.trait)===r.key)?4-i:0),0);
+            const tie=parseInt(stringHash(JSON.stringify([who,scene,r.key])),36)/4294967296;
+            return (r.relevance?8:0)-count+tie;
+        };
+        const candidate=pool.sort((a,b)=>rank(b)-rank(a))[0];
+        if(candidate){
+            candidate.proof={reason:'互动取样·'+selection.interaction};
+            chosen.push(candidate);
         }
     }
     if(!chosen.length)return null;

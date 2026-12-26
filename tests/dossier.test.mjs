@@ -1,13 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {attributes, confirmDossier, dossierFor, dossierKey, knownScores, queueDossier, withDossier} from '../rpg-dossier.js';
+import {attributes, confirmDossier, dossierFor, dossierKey, knownScores, nativeScores, queueDossier, withDossier} from '../rpg-dossier.js';
 import {bindDossier} from '../rpg-panel.js';
 import {campaignScope} from '../rpg-scope.js';
 import {newState, currentState} from '../rpg-engine.js';
 
 const scores = Object.fromEntries(attributes.map(name=>[name, name==='感知' ? 16 : 10]));
 const scope = campaignScope({rpgPages:['profile']});
+
+test('native scores follow the selected reply while generation stops at the player and prefers the ledger',()=>{
+    const reply={swipe_id:0,variables:[
+        {stat_data:{人物:{雨:{属性:{力量:[15,'锻炼后'],敏捷:'17'}},管家:{属性:{意志:99}}}}},
+        {stat_data:{角色:{玩家:{基础属性:{感知:['21','专注']}}}}},
+        {stat_data:{}}
+    ]};
+    const ctx={chat:[{is_user:true,variables:{stat_data:{雨:{力量:12,感知:'16'}}}},reply]};
+    const state={entries:{one:{who:'玩家',field:'属性',name:'力量',value:13},
+        two:{who:'管家',field:'属性',name:'感知',value:99}}};
+    assert.deepEqual(nativeScores(ctx,'雨'),{力量:15,敏捷:17});
+    assert.deepEqual(nativeScores(ctx,'雨',1),{力量:12,感知:16});
+    reply.swipe_id=1;
+    assert.deepEqual(nativeScores(ctx,'雨'),{感知:21});
+    reply.swipe_id=2;
+    assert.deepEqual(nativeScores(ctx,'雨'),{});
+    for(const id of [0,1,2]){
+        reply.swipe_id=id;
+        assert.deepEqual(knownScores(ctx,'雨',state),{力量:13,感知:16});
+    }
+});
+
+test('native scores accept only bounded integers or short digit strings and preserve player lookup order',()=>{
+    const actor={力量:8,敏捷:'100',感知:'1'};
+    const data={雨:{力量:4},角色:{玩家:{力量:6}},人物:{'{{user}}':actor},NPC:{雨:{智力:88}}};
+    const ctx={chat:[],chatMetadata:{variables:{stat_data:data}}};
+    for(const invalid of [0,101,1.5,true,'1e1',' 9','10.0','-5','4点','0010','100%',[12],[8,9],[8,'说明',9]]){
+        actor.智力=invalid;
+        assert.deepEqual(nativeScores(ctx,'雨'),{力量:8,敏捷:100,感知:1});
+    }
+});
 
 test('one-time home entry survives settings changes, separates chats, and can be used at the opening', () => {
     const nodes = new Map();

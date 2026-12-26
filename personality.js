@@ -58,6 +58,15 @@ export function selectedRpgReply(msg,player){
     return {report,row:{...row,quote}};
 }
 
+// A draw belongs to the player turn. A decision and its quote belong solely
+// to the selected response. Never pull a quote or intent from a pending draw.
+function drawItems(check){
+    if(!check)return [];
+    return (Array.isArray(check.items)?check.items:[check]).filter(c=>c?.trait &&
+        Number.isInteger(c.roll) && c.roll>=1 && c.roll<=100 &&
+        Number.isFinite(c.rate) && c.rate>=0 && c.rate<=100 && c.hit===(c.roll<=c.rate));
+}
+
 // A turn can include system messages and several speakers. Read only the
 // selected replies belonging to this player. A skip is not a historical roll.
 export function rpgTraitView(ctx,who){
@@ -69,8 +78,13 @@ export function rpgTraitView(ctx,who){
     const text=String(player.mes??''),signature=stringHash(text.trim());
     const fits=r=>r?.token===floor.token && r.signature===signature;
     const skip=fits(floor.rpgTraitSkip)?floor.rpgTraitSkip:null;
-    const decision=fits(floor.rpgTrait)?floor.rpgTrait:fits(floor.traitDecision)?floor.traitDecision:null;
-    if(skip?.reason)return {...state,status:'本楼跳过 · '+skip.reason};
+    const local=fits(floor.rpgTrait)?floor.rpgTrait:null;
+    const decision=local??(fits(floor.traitDecision)?floor.traitDecision:null);
+    if(skip?.reason)return {...state,status:'本楼跳过 · 未掷骰，未注入性格提示 · '+skip.reason};
+    const stage=local?.stage;
+    const progress={prepared:'已准备，等待发送',sent:'已发送，等待回复',stopped:'生成已停止',missing:'未收到本楼回执'}[stage];
+    const target=local?.result?.who;
+    const preview=drawItems(local?.result?.check);
     const run=floor.diceReports?.plus;
     let replied=false,other,skipped,mismatch=false;
     let reported=run && (!run.token || run.token===floor.token) && (!run.text || run.text===stringHash(text));
@@ -82,14 +96,23 @@ export function rpgTraitView(ctx,who){
         if(entry.mismatch){mismatch=true;continue;}
         if(entry.report)reported=true;
         if(!row?.check || !(entry.report || row.rpgEvidence || decision?.result?.who===row.who))continue;
+        if(target && progress && preview.length && (!who || who===target) && row.who!==target)continue;
         if(row.check.skip){
-            if(!who || row.who===who)return {...state,status:'本楼跳过 · '+(row.cue||'无需性格检定')};
+            if(!who || row.who===who){
+                const items=drawItems(row.check);
+                const draws=items.length || row.who!==target?items:preview;
+                return {...state,target:row.who,draws,status:'本楼跳过 · '+(row.cue||'无需性格检定')+
+                    (draws.length?'。已预掷，未计入检定':'')};
+            }
             skipped??=row.cue||'无需性格检定';
             continue;
         }
         if(who && row.who!==who){other??=row.who;continue;}
         state.floor=j+1;
-        state.status=row.quote?'本楼已检定 · 已核对正文摘录':'本楼已掷骰 · 正文待核对';
+        state.target=row.who;
+        state.draws=drawItems(row.check);
+        state.record=row;
+        state.status=row.quote?'本楼已检定 · 已核对正文摘录':'本楼已掷骰 · 未核对到正文摘录，表现待核对';
         const prior=decision?.result?.who===row.who && decision.result.prior;
         if(prior && j===i+1 && row.intent===prior && row.quote){
             const prev=chat[i-1],owner=chat.slice(0,i-1).findLast(m=>m?.is_user);
@@ -97,10 +120,18 @@ export function rpgTraitView(ctx,who){
             if(source?.who===row.who && source.rpgEvidence && source.intent===prior && source.quote)
                 state.status='本楼延续 #'+i+' 的决定 · '+prior;
         }
+        if(progress && target===row.who)state.status=progress+' · 所选回复'+(row.quote?'已核对摘录':'待核对');
         return state;
     }
     if(other)state.status='本楼记录属于「'+other+'」';
     else if(skipped)state.status='本楼跳过 · '+skipped;
+    else if(target && preview.length){
+        state.target=target;
+        if(!who || who===target)state.draws=preview;
+        const message=progress || (mismatch?'':replied?'所选回复未记录性格检定':
+            stage==='received'?'当前没有对应回复':'尚未核对正文');
+        state.status=['本楼预掷',target,message,mismatch && '所选回复与记录不符'].filter(Boolean).join(' · ');
+    }
     else if(mismatch)state.status='本楼记录与所选回复不符，暂不展示';
     else if(!replied && decision?.result?.who)state.status='本楼预判对象 · '+decision.result.who+'，等待回复';
     else if(reported || decision)state.status='本楼未记录性格检定';
@@ -143,7 +174,7 @@ export function personalityRecord(ctx,facts,hint){
     return row;
 }
 
-export function personalityList(ctx,rpg=false){
+export function personalityList(ctx,rpg=false,target){
     const facts=cardMeters(ctx,-1),main=mainName(ctx);
     const people=new Map();
     function get(who){
@@ -152,9 +183,10 @@ export function personalityList(ctx,rpg=false){
     }
     const scenario=isScenario(main);
     if(main && !scenario)get(main);
+    if(rpg && named(target) && !(scenario && target===main))get(target);
     const recent=(ctx.chat??[]).slice(-24).filter(m=>!m.is_system).map(m=>m.mes??'').join('\n');
     for(const [who,entry] of castFor(ctx)){
-        if(named(who) && (who===main || facts.actors.get(who)?.present===true ||
+        if(named(who) && (who===main || who===target || facts.actors.get(who)?.present===true ||
             [who,...entry.aliases,...(rpg?localNames(entry):[])].some(name=>recent.includes(name))))get(who).book=entry.traits;
     }
     for(const [who,a] of facts.actors)if(a.present===true && named(who) && clean(a.traits))get(who);
@@ -185,18 +217,39 @@ export function bindPersonality(root,context,larre=()=>false){
     select.setAttribute('aria-label','查看人物性格');
     const head=el('div','','lr-trait-head'),body=el('div','');
     const count=el('small','');
-    head.append(select,count);panel.append(head,body);
+    const currentTurn=el('div','','lr-trait-current');
+    currentTurn.setAttribute('role','status');
+    head.append(select,count);panel.append(head,currentTurn,body);
     let people=[],chatKey,deferred=false,manual='';
+    function rollLines(items){
+        const list=el('div','','lr-trait-results');
+        for(const c of items){
+            const line=el('div','','lr-trait-draw');
+            const score='d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'%';
+            line.append(el('span',c.trait),el('span',score),el('span',c.hit?'命中':'未命中',c.hit?'lr-trait-hit':''));
+            const note=[...new Set([c.source,c.basis].filter(Boolean))].join(' · ');
+            if(note)line.append(el('small',note,'lr-help'));
+            list.append(line);
+        }
+        return list;
+    }
+    function showTurn(view){
+        currentTurn.replaceChildren();
+        currentTurn.hidden=!view.player;
+        if(!view.player)return;
+        currentTurn.append(el('b','本楼 #'+view.player),el('span',(view.status||'本楼未记录性格检定').replace(/^本楼/,'')));
+        if(view.draws?.length)currentTurn.append(rollLines(view.draws));
+        const row=view.record;
+        if(!row)return;
+        if(!view.draws.length)currentTurn.append(el('div',checkText(row.check),'lr-trait-results'));
+        const detail=['本楼记录 · #'+view.floor+'（回复）',row.quote && row.cue,row.quote && '正文摘录「'+row.quote+'」'];
+        currentTurn.append(el('small',detail.filter(Boolean).join(' · '),'lr-help'));
+    }
     function draw(){
         body.replaceChildren();
         const person=people.find(p=>p.who===select.value);
         const ctx=context(),rpg=larre(),view=rpg?rpgTraitView(ctx,person?.who):{};
-        if(view.player){
-            const current=el('div','','lr-trait-current');
-            current.setAttribute('role','status');
-            current.append(el('b','本楼 #'+view.player),el('span',(view.status||'本楼未记录性格检定').replace(/^本楼/,'')));
-            body.append(current);
-        }
+        showTurn(view);
         if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
         const {original,current,saved}=person;
         const rows=person.rows;
@@ -240,7 +293,7 @@ export function bindPersonality(root,context,larre=()=>false){
         const status=decision?.status || (decision?.result?.options?'等待正文确认互动对象':'');
         if(status)body.append(el('p','本楼 · '+status,'lr-help'));
         if(!latest){
-            body.append(el('p','尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
+            body.append(el('p',rpg?'暂无该人物的历史检定记录。':'尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
             return;
         }
         const label=r=>{
@@ -254,15 +307,7 @@ export function bindPersonality(root,context,larre=()=>false){
         const hasItems=r=>rpg && !r.check?.skip && Array.isArray(r.check?.items) && r.check.items.length>0;
         function recordBody(r){
             if(!hasItems(r))return el('div',label(r));
-            const list=el('div','','lr-trait-results');
-            for(const c of r.check.items){
-                const line=el('div','','lr-trait-draw');
-                const score='d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'%';
-                line.append(el('span',c.trait),el('span',score),el('span',c.hit?'命中':'未命中',c.hit?'lr-trait-hit':''));
-                const note=[...new Set([c.source,c.basis].filter(Boolean))].join(' · ');
-                if(note)line.append(el('small',note,'lr-help'));
-                list.append(line);
-            }
+            const list=rollLines(r.check.items);
             if(r.cue)list.append(el('div',r.cue));
             if(r.quote)list.append(el('div','正文摘录「'+r.quote+'」'));
             else if(!r.cue?.includes('待确认'))list.append(el('div','未核对到正文摘录，表现待确认'));
@@ -270,14 +315,13 @@ export function bindPersonality(root,context,larre=()=>false){
         }
         const last=rows.findLast(r=>Object.hasOwn(r,'intent'));
         if(!rpg && last?.intent)block('当前决定',last.intent);
-        const title=!rpg?'最近记录':latest.floor===view.floor?'本楼记录':'历史最近记录';
-        block(title+' · #'+latest.floor+(rpg?'（回复）':''),recordBody(latest));
+        if(!rpg)block('最近记录 · #'+latest.floor,recordBody(latest));
         const history=rows.filter(r=>r.check || r.cue || r.traits);
         const selective=history.some(hasItems);
         if(selective)body.append(el('p','命中的倾向融入同一次选择，不必逐项外显。未命中只表示这次不突出，原性格不变。摘录仅供对照本次选择。','lr-help'));
         if(history.length){
             const details=el('details','','lr-trait-history');
-            details.append(el('summary','设定与检定记录 · '+history.length));
+            details.append(el('summary',rpg && latest.floor!==view.floor?'历史最近记录 · #'+latest.floor+'（回复）':'设定与检定记录 · '+history.length));
             function showHistory(){
                 for(const r of history.reverse()){
                     const item=el('div','','lr-trait-item');
@@ -288,7 +332,7 @@ export function bindPersonality(root,context,larre=()=>false){
                     details.append(item);
                 }
             }
-            if(selective)details.addEventListener('toggle',showHistory,{once:true});
+            if(rpg)details.addEventListener('toggle',showHistory,{once:true});
             else showHistory();
             body.append(details);
         }
@@ -303,19 +347,21 @@ export function bindPersonality(root,context,larre=()=>false){
         const ctx=context(),key=JSON.stringify([ctx.chatId,ctx.groupId,ctx.characterId]);
         if(key===chatKey && panel.contains(document.activeElement) && document.activeElement.matches('.lr-trait-rate input')){
             deferred=larre();
+            if(deferred)showTurn(rpgTraitView(ctx,select.value));
             return;
         }
         deferred=false;
         const rpg=larre();
         if(key!==chatKey)manual='';
         const previous=key===chatKey?select.value:'';
-        chatKey=key;people=personalityList(ctx,rpg);
+        const target=rpg?rpgTraitView(ctx).target:undefined;
+        chatKey=key;people=personalityList(ctx,rpg,target);
         select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));
         head.hidden=!people.length;
         let preferred=previous;
         if(rpg){
             const latest=people.reduce((best,p)=>(p.rows.at(-1)?.floor??0)>(best?.rows.at(-1)?.floor??0)?p:best,null);
-            preferred=people.some(p=>p.who===manual)?manual:latest?.who??previous;
+            preferred=people.some(p=>p.who===manual)?manual:target??latest?.who??previous;
         }
         if(people.some(p=>p.who===preferred))select.value=preferred;
         draw();

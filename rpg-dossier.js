@@ -31,21 +31,29 @@ export function playerName(name, player) {
 }
 
 // Only trust native scores when the enclosing actor is explicitly the player.
-export function knownScores(ctx, player, state) {
+export function nativeScores(ctx, player, end=ctx.chat.length) {
     const native = {};
     function read(vars) {
         for (const name of [player,'玩家','{{user}}']) {
             const actor = vars?.[name];
             if (!actor || typeof actor !== 'object') continue;
             for (const attr of attributes) {
-                const value = actor.属性?.[attr] ?? actor.基础属性?.[attr] ?? actor[attr];
+                let value = actor.属性?.[attr] ?? actor.基础属性?.[attr] ?? actor[attr];
+                if (Array.isArray(value) && value.length === 2 && typeof value[1] === 'string') value = value[0];
+                if (typeof value === 'string' && /^\d{1,3}$/.test(value)) value = Number(value);
                 if (Number.isInteger(value) && value >= 1 && value <= 100) native[attr] = value;
             }
         }
     }
-    const lastPlayer=ctx.chat.findLastIndex(m=>m?.is_user);
-    const {data}=snapshotFor(ctx,lastPlayer<0?ctx.chat.length:lastPlayer+1);
+    const {data}=snapshotFor(ctx,end);
     read(data);read(data?.角色);read(data?.人物);
+    return native;
+}
+
+// A reroll must not consume the previous candidate's post-action scores.
+export function knownScores(ctx, player, state) {
+    const lastPlayer=ctx.chat.findLastIndex(m=>m?.is_user);
+    const native=nativeScores(ctx,player,lastPlayer<0?ctx.chat.length:lastPlayer+1);
     for (const row of Object.values(state.entries)) {
         if (playerName(row.who,player) === player && row.field === '属性' && attributes.includes(row.name)) native[row.name] = row.value;
     }

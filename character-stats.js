@@ -1,9 +1,10 @@
-import {attributes,dossierFor,knownScores,playerName,withDossier} from './rpg-dossier.js';
+import {attributes,dossierFor,nativeScores,playerName,withDossier} from './rpg-dossier.js';
 import {currentState,statRanges} from './rpg-engine.js';
 import {fieldPage,selectedPages} from './rpg-sheets.js';
 import {campaignScope} from './rpg-scope.js';
 import {skillRank} from './rpg-rules.js';
-import {changedAt} from './ledger-age.js';
+import {changedAt,promptRow} from './ledger-age.js';
+import {isCurrent} from './condition.js';
 
 export const statsKey='larreCharacterStats';
 export const meters=['经验','决心','体能','压力','饱食','水分','疲劳','卫生'];
@@ -20,11 +21,19 @@ export function playerFor(ctx,p) {
 
 // One manual baseline per field, never a copy of the whole ledger. Subsequent
 // changes carry that field's editId, so a swipe can undo growth without losing the edit.
-export function characterState(ctx,p,state=currentState(ctx.chat)) {
+export function characterState(ctx,p,prior) {
+    const state=prior??currentState(ctx.chat);
     const dossier=dossierFor(ctx,p), stats=readStats(ctx,p), player=playerFor(ctx,p);
-    const native=dossier?.status==='ready'?{}:knownScores(ctx,player,state);
-    if(!stats && !dossier && !Object.keys(native).length)return state;
-    const result=withDossier(state,dossier?.status==='ready'?dossier:{status:'ready',player,attributes:native});
+    // The panel includes the selected reply. A generation must never read
+    // scores from the candidate it is about to replace.
+    const index=prior?ctx.chat.findLastIndex(m=>m?.is_user):-1;
+    const native=nativeScores(ctx,player,index<0?ctx.chat.length:index+1);
+    if(!stats && !dossier && !Object.keys(native).length && !Object.values(state.entries).some(r=>r.field==='属性' && playerName(r.who,player)===player))return state;
+    const result=withDossier(state,dossier?.status==='ready'?dossier:{status:'ready',player});
+    for(const [name,value] of Object.entries(native)){
+        const row={who:player,field:'属性',name,value,reason:'卡内变量'};
+        if(!result.entries[keyOf(row)]?.editId)result.entries[keyOf(row)]=row;
+    }
     for(const row of stats?.rows??[]) {
         const k=keyOf(row);
         if(row.editId && result.entries[k]?.editId!==row.editId)result.entries[k]=row;
@@ -35,7 +44,8 @@ export function characterState(ctx,p,state=currentState(ctx.chat)) {
 }
 
 export function actorStats(state,player,who) {
-    return Object.values(state.entries).filter(e=>isStat(e) &&
+    const rows=who?terminalRows(state,player).current:Object.values(state.entries);
+    return rows.filter(e=>isStat(e) &&
         (!who || playerName(e.who,player)===who));
 }
 export const isStat=e=>statFields.has(e.field) && Number.isFinite(e.value);
@@ -102,6 +112,34 @@ export async function saveStats(ctx,p,actor,patch,turn,saveSettings) {
     }
 }
 
+const meterOrder=(a,b)=>(b.editId??0)-(a.editId??0) || changedAt(b)-changedAt(a) ||
+    Number(b.name===b.field)-Number(a.name===a.field);
+
+// Records are immutable evidence. Collapse aliases for a single meter per
+// actor in the live view, keeping older observations accessible separately.
+export function terminalRows(state,player=state?.player||'玩家'){
+    const current=[], history=[],groups=new Map(),owned=new Set(state?.protectedFields);
+    for(const e of Object.values(state?.entries??{})){
+        if(!isCurrent(e))continue;
+        if(meters.includes(e.field)){
+            const owner=playerName(e.who,player)===player?'玩家':e.who;
+            const key=JSON.stringify([owner,e.field,e.field]);
+            if(!e.editId && owned.has(key)){history.push(e);continue;}
+            if(!groups.has(key))groups.set(key,[]);
+            groups.get(key).push(e);
+        }else if(e.field==='状态' && !promptRow(e,state))history.push(e);
+        else current.push(e);
+    }
+    for(const rows of groups.values()){
+        const [best,...older]=rows.sort(meterOrder);
+        if(older.some(e=>meterOrder(best,e)===0 && e.value!==best.value))history.push(best);
+        else current.push(best);
+        history.push(...older);
+    }
+    const recent=(a,b)=>changedAt(b)-changedAt(a);
+    return {current:current.sort(recent),history:history.sort(recent)};
+}
+
 // Ledger names can describe different causes of a single meter. Use the
 // selected branch's write order, never the insertion order of its keys.
 function rpgHintRows(rows,state,player,text) {
@@ -120,11 +158,9 @@ function rpgHintRows(rows,state,player,text) {
         if(!byMeter.has(key))byMeter.set(key,[]);
         byMeter.get(key).push(e);
     }
-    const rank=(a,b)=>(b.editId??0)-(a.editId??0) || changedAt(b)-changedAt(a) ||
-        Number(b.name===b.field)-Number(a.name===a.field);
     for(const group of byMeter.values()) {
-        const [best]=group.sort(rank);
-        if(group.some(e=>rank(best,e)===0 && best.value!==e.value))continue;
+        const [best]=group.sort(meterOrder);
+        if(group.some(e=>meterOrder(best,e)===0 && best.value!==e.value))continue;
         const who=playerName(best.who,player);
         keep.push(who===best.who?best:{...best,who});
     }

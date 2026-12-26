@@ -6,6 +6,7 @@ const alternateNames=new WeakMap();
 export const localNames=person=>alternateNames.get(person)??[];
 const presence=new WeakMap();
 export const acuRoster=cast=>presence.get(cast);
+export function rememberPresence(cast,flags){presence.set(cast,new Map(flags));}
 export function collectCast(entries,out=new Map()){
     for(const entry of Object.values(entries??{})){
         if(!entry || entry.disable || entry.disabled || entry.enabled===false || typeof entry.content!=='string')continue;

@@ -5,6 +5,13 @@ import {stringHash} from '../reply-audit.js';
 
 const ctx=(...chat)=>({chatId:'sample',characterId:0,characters:[{name:'沈云',data:{personality:'谨慎'}}],chat});
 const player=(n=1)=>({is_user:true,mes:'我问他们是否愿意参与。',extra:{larreDiceFloorV2:{token:n.toString(16).padStart(16,'0')}}});
+function prepare(p,who='沈云'){
+    const f=p.extra.larreDiceFloorV2;
+    const items=[{trait:'谨慎',roll:28,rate:40,hit:true,source:'原设'},{trait:'守信',roll:75,rate:65,hit:false,source:'世界书'}];
+    f.rpgTrait={token:f.token,signature:stringHash(p.mes.trim()),stage:'prepared',
+        result:{who,check:{...items[0],items},intent:'其他候选的决定'}};
+    return f.rpgTrait;
+}
 function reply(p,who='沈云'){
     const mes=who+'低头思考片刻。';
     const plus={text:stringHash(p.mes),token:p.extra.larreDiceFloorV2.token,body:stringHash(mes)};
@@ -71,6 +78,62 @@ test('preparation, absent evidence, X/E and explicit skip have distinct states',
     assert.match(rpgTraitView(c,'沈云').status,/跳过.*日常/);
 });
 
+test('progress retains the floor draw without inventing a received reply, history or branch decision',()=>{
+    const p=player(),c=ctx(p),d=prepare(p);
+    for(const [stage,pattern] of [['prepared',/等待发送/],['sent',/等待回复/],['stopped',/已停止/],['missing',/未收到/],['received',/没有对应回复/]]){
+        d.stage=stage;
+        const view=rpgTraitView(c,'沈云');
+        assert.match(view.status,pattern);
+        assert.equal(view.target,'沈云');
+        assert.deepEqual(view.draws.map(r=>[r.roll,r.rate,r.hit]),[[28,40,true],[75,65,false]]);
+        assert.equal(view.record,undefined);
+        assert.equal(view.floor,undefined);
+        assert.doesNotMatch(JSON.stringify(view),/其他候选的决定/);
+        assert.equal(personalityList(c,true)[0].rows.length,0);
+        assert.equal(rpgTraitView(c,'徐青').draws,undefined);
+    }
+    delete d.stage;
+    assert.doesNotMatch(rpgTraitView(c).status,/已停止|已发送|未收到/);
+    p.mes+='编辑';
+    assert.equal(rpgTraitView(c).draws,undefined);
+    p.mes=p.mes.slice(0,-2);
+    p.extra.larreDiceFloorV2.token='1234567890123456';
+    assert.equal(rpgTraitView(c).draws,undefined);
+});
+
+test('the selected X/E or missing LP keeps its own roll, a vacant swipe cannot borrow a quote',()=>{
+    const p=player(),d=prepare(p),a=reply(p),c=ctx(p,a);
+    d.stage='received';
+    const row=a.extra.larrePersonality;
+    row.check={...d.result.check,skip:true};
+    Object.assign(row,{cue:'无新抉择',quote:'',intent:''});
+    const skip=rpgTraitView(c);
+    assert.match(skip.status,/跳过.*预掷/);
+    assert.equal(skip.draws.length,2);
+    assert.equal(skip.record,undefined);
+    assert.equal(personalityList(c,true)[0].rows.length,0);
+    delete row.check.skip;
+    row.cue='未核对到本次正文摘录，表现待确认';
+    assert.match(rpgTraitView(c).status,/待核对/);
+    assert.equal(rpgTraitView(c).draws.length,2);
+    Object.assign(row,{quote:'低头思考片刻',cue:'决定 · 先考虑',intent:'先考虑'});
+    Object.assign(a,{swipe_id:1,swipes:[a.mes,a.mes],swipe_info:[{extra:a.extra},{}]});
+    assert.equal(rpgTraitView(c).record,undefined);
+    assert.match(rpgTraitView(c).status,/预掷.*未记录/);
+    assert.doesNotMatch(JSON.stringify(rpgTraitView(c)),/先考虑|低头思考片刻/);
+    a.swipe_id=0;
+    assert.equal(rpgTraitView(c).record.quote,'低头思考片刻');
+    d.stage='stopped';
+    a.mes+='新正文';
+    const changed=rpgTraitView(c);
+    assert.match(changed.status,/停止.*不符/);
+    assert.equal(changed.draws.length,2);
+    assert.equal(changed.record,undefined);
+    p.extra.larreDiceFloorV2.rpgTraitSkip={token:d.token,signature:d.signature,reason:'日常'};
+    assert.match(rpgTraitView(c).status,/未掷骰.*未注入/);
+    assert.equal(rpgTraitView(c).draws,undefined);
+});
+
 test('continuation requires directly adjacent, matching selected evidence',()=>{
     const p=player(),a=reply(p),q=player(2),b=reply(q),f=q.extra.larreDiceFloorV2;
     f.rpgTrait={token:f.token,signature:stringHash(q.mes),result:{who:'沈云',prior:'先考虑'}};
@@ -120,4 +183,27 @@ test('panel follows newest actual actor until manually selected, and separates s
     refresh();
     assert.equal(select.value,'徐青');
     assert.match(text(),/历史最近记录 · #4/);
+    const next=player(4),d=prepare(next,'林先生');
+    c.chat.push(next);
+    refresh();
+    assert.equal(select.value,'林先生');
+    assert.match(text(),/本楼 #7.*林先生.*等待发送/);
+    assert.match(text(),/谨慎 d100=28 ≤ 40% 命中/);
+    assert.match(text(),/守信 d100=75 > 65% 未命中/);
+    assert.doesNotMatch(text(),/其他候选的决定|低头思考片刻/);
+    assert.match(text(),/0 次检定/);
+    d.stage='sent';
+    globalThis.document.activeElement={matches:()=>true};
+    panel.contains=()=>true;
+    refresh();
+    assert.match(text(),/已发送.*等待回复/);
+    d.stage='stopped';
+    refresh();
+    assert.match(text(),/已停止.*谨慎/);
+    panel.contains=()=>false;
+    select.value='沈云';select.dispatchEvent(new Event('change'));
+    refresh();
+    assert.equal(select.value,'沈云');
+    assert.match(text(),/历史最近记录 · #2/);
+    assert.doesNotMatch(text(),/d100=|低头思考片刻/);
 });

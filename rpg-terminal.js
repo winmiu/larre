@@ -1,4 +1,5 @@
 import { currentTables, fieldSheet, sheetPage, nativeMeters, pages, sheets } from './rpg-sheets.js';
+import {liveTables} from './live-tables.js';
 import {rememberCast} from './cast.js';
 import {rememberRpgScene} from './rpg-scene.js';
 import {bindPersonality} from './personality.js';
@@ -8,8 +9,10 @@ import { currentState } from './rpg-engine.js';
 import { clockLabel } from './story-clock.js';
 import { enabledRules, levelInfo, skillRank } from './rpg-rules.js';
 import {contestRule, guidance, houseRules} from './house-rules.js';
-import {characterState} from './character-stats.js';
-import {isCurrent,conditionText,activeBleeding} from './condition.js';
+import {characterState,terminalRows} from './character-stats.js';
+import {playerName} from './rpg-dossier.js';
+import {changedAt} from './ledger-age.js';
+import {conditionText,activeBleeding} from './condition.js';
 
 function node(tag, text, cls) {
     const el = document.createElement(tag);
@@ -48,12 +51,60 @@ function table(headers, rows, source) {
     outer.append(t);
     return outer;
 }
+function sourceOf(row){
+    const floor=changedAt(row);
+    if(floor)return '结算 #'+floor;
+    if(row.editId)return '手动调整';
+    if(row.reason==='卡内变量')return '卡内变量';
+    return row.reason==='本局玩家建档'?'建档数值':'本局资料';
+}
+function fieldLabel(e){
+    return e.field===e.name || ['属性','档案'].includes(e.field)?e.name:e.field+' · '+e.name;
+}
+// Attributes from a card can also become a dossier baseline. Display the
+// original MVU value once, except when a manual override is in effect.
+function currentValues(snapshot,selected,records,player){
+    const meters=nativeMeters(snapshot,selected),redundant=new Set();
+    const keys=new Map(records.map(e=>[JSON.stringify([playerName(e.who,player),e.field,e.name]),e]));
+    for(const [id,rows] of meters){
+        const shown=rows.filter(([path,name,value])=>{
+            const parts=path.split(' / ');
+            const kind=parts.at(-1);
+            const field=kind==='属性' || kind==='基础属性'?'属性':kind==='技能'?'技能':name;
+            const who=playerName(parts.at(field===name?-1:-2)||'玩家',player);
+            const row=keys.get(JSON.stringify([who,field,name]));
+            if(!row)return true;
+            if(row.editId)return false;
+            if(!changedAt(row) && ['卡内变量','本局玩家建档'].includes(row.reason) && String(row.value)===String(value))redundant.add(row);
+            return true;
+        });
+        if(shown.length)meters.set(id,shown);else meters.delete(id);
+    }
+    return {meters,shown:records.filter(e=>!redundant.has(e))};
+}
+// Keep reference tables separate. Do not expose free-form private columns,
+// rows with shifted columns, or a raw description of an entire book.
+function referenceTables(input){
+    const output=new Map();
+    for(const [id,blocks] of input){
+        const list=[];
+        for(const b of blocks){
+            const keep=b.headers.map((_,i)=>i).filter(i=>!/(秘密|隐藏|隐私|私密|未公开|内心|幕后|剧透|指令|提示词|过往经历|交互选项|private|secret|hidden|prompt)/i.test(b.headers[i]));
+            if(!keep.length)continue;
+            const rows=b.rows.filter(r=>r.length===b.headers.length).map(r=>keep.map(i=>r[i])).filter(r=>r.some(Boolean));
+            if(rows.length)list.push({source:b.source??'卡内表',headers:keep.map(i=>b.headers[i]),rows});
+        }
+        if(list.length)output.set(id,list);
+    }
+    return output;
+}
 function showPeople(detail,records,player) {
     const people=new Map();
     for(const row of records){
         if(sheetPage(fieldSheet(row.field))!=='profile')continue;
-        if(!people.has(row.who))people.set(row.who,[]);
-        people.get(row.who).push(row);
+        const who=playerName(row.who,player);
+        if(!people.has(who))people.set(who,[]);
+        people.get(who).push(row);
     }
     const groups=[
         ['伤势与异常',['流血','伤势','疼痛','状态']],
@@ -66,7 +117,7 @@ function showPeople(detail,records,player) {
         detail.append(heading);
         const bleeding=rows.some(activeBleeding);
         for(const [label,fields] of groups){
-            const items=rows.filter(r=>fields.includes(r.field)).sort((a,b)=>fields.indexOf(a.field)-fields.indexOf(b.field));
+            const items=rows.filter(r=>fields.includes(r.field));
             if(!items.length)continue;
             const block=node('details',null,'lr-sheet-group lr-person');
             block.dataset.sheet=label;block.open=label!=='基础属性';
@@ -75,7 +126,9 @@ function showPeople(detail,records,player) {
             const body=list.createTBody();
             for(const e of items){
                 const tr=body.insertRow();
-                tr.insertCell().textContent=e.field===e.name || ['属性','档案'].includes(e.field)?e.name:e.field+' · '+e.name;
+                const label=tr.insertCell();
+                label.textContent=fieldLabel(e);
+                label.append(node('small',sourceOf(e),'lr-entry-source lr-help'));
                 let value=conditionText(e);
                 if(e.field==='经验')value+=' XP · 等级 '+levelInfo(e.value).level;
                 if(e.field==='伤势' && bleeding)value+=' · 流血中，暂停恢复';
@@ -104,7 +157,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         sync(true);
         refreshPanel?.();
     },'lr-btn');
-    const feedback=node('small',null,'lr-help');
+    const feedback=node('small',null,'lr-help lr-data-feedback');
     feedback.setAttribute('role','status');
     const filter = node('input',null,'lr-sheet-search');
     filter.type='search'; filter.placeholder='搜索本页资料'; filter.setAttribute('aria-label',filter.placeholder);
@@ -116,7 +169,8 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     personality.setAttribute('aria-label','人物性格');home.append(personality);
     const renderPersonality=bindPersonality(root,getContext,()=>getProfile?.()?.rpgMode==='plus');
     let active, key, revision = 0, tables = new Map(), partial = false, pending = false;
-    let records = [], snapshot = null, stale=false, loadedSelection='',unmatched=0, loadedCard;
+    let records = [], past=[], snapshot = null, stale=false, loadedSelection='',unmatched=0, loadedCard,loadedBook;
+    let player='',lastReceipt=0,live=false,loadedLength,loadedSwipe,refreshed=false;
     function filterRows() {
         const query=filter.hidden ? '' : filter.value.trim().toLocaleLowerCase();
         let total=0;
@@ -134,7 +188,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         matches.textContent=query ? (total ? '找到 '+total+' 条记录' : '本页没有匹配的记录') : '';
     }
     function choose(id) {
-        active = id; filter.value=''; render();
+        active = id; filter.value=''; refresh();
         if (active) back.focus();
     }
     const apps=[...pages];apps.splice(1,0,['personality','人物性格','masks-theater']);
@@ -152,9 +206,6 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
     function render() {
         const selected=getPages();
         const profile=getProfile?.();
-        feedback.textContent=profile?.reconcile && profile.rpgMode==='plus'?
-            '已重读当前分支。'+(unmatched?'有 '+unmatched+' 条结算与当前正文或分支不符，已跳过。':'')+'下次新判定将核对近期剧情，补记缺项。':'';
-        feedback.hidden=!feedback.textContent;
         const enabled=id=>id==='personality'||selected.includes(id);
         if(active && !enabled(active)){active=null;filter.value='';}
         for(const button of grid.children)button.hidden=!enabled(button.dataset.app);
@@ -163,15 +214,34 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if(!personality.hidden){detail.hidden=true;renderPersonality();}
         filter.hidden = !active || !personality.hidden;
         matches.hidden = true;
-        const meters = nativeMeters(snapshot,selected);
-        const visibleCount=[...tables.keys()].filter(id=>selected.includes(sheetPage(id))).length;
-        summary.textContent = !selected.length ? '可在下方「本局栏目」勾选要显示和生成的资料。' : pending ? '正在读取本卡资料…' : (!key ? '尚未打开聊天' :
-            (visibleCount ? '已读取 '+visibleCount+' 张卡内表' : '本局资料') + (partial ? ' · 部分世界书未能读取' : ''));
+        const {meters,shown}=currentValues(snapshot,selected,records,player);
         const source=snapshotFor(snapshot);
-        if(key && source.data && !pending)summary.textContent+=' · MVU '+source.source;
+        const visibleTables=[...tables].filter(([id])=>selected.includes(sheetPage(id))).flatMap(([,blocks])=>blocks);
+        const liveCount=visibleTables.filter(b=>b.source==='ACU').length;
+        const referenceCount=visibleTables.length-liveCount;
+        const lines=[];
+        if(key && selected.length){
+            const latest=(snapshot?.chat?.findLastIndex(m=>m && !m.is_system)??-1)+1;
+            const hasData=records.some(e=>selected.includes(sheetPage(fieldSheet(e.field)))) || meters.size;
+            if(refreshed && !partial)lines.push('已刷新');
+            lines.push(latest?'消息 #'+latest:'暂无消息');
+            if(source.data)lines.push('MVU '+source.source);
+            else if(source.index>=0)lines.push(source.source);
+            if(live || liveCount)lines.push('ACU '+liveCount+' 张');
+            lines.push(pending?'正在读取资料表…':'世界书 / 卡内表 '+referenceCount+' 张');
+            if(partial)lines.push('部分资料读取失败');
+            if(!hasData && !pending && !liveCount)lines.push(referenceCount?'暂无当前数值，参考表已单列':'暂无可显示的当前资料');
+            if(unmatched)lines.push('已跳过 '+unmatched+' 条与当前分支不符的结算');
+            if(profile?.reconcile && profile.rpgMode==='plus')lines.push('下次新判定核对近期缺项');
+        }
+        feedback.textContent=lines.join(' · ');
+        feedback.hidden=!lines.length;
+        summary.textContent=!key?'尚未打开聊天':!selected.length?'请在「本局栏目」选择资料':
+            '本局资料'+(lastReceipt?' · 结算 #'+lastReceipt:'');
         const weather = meters.get('world_status')?.find(row=>row[1]==='天气')?.[2] ?? records.find(e=>e.field==='天气')?.value;
-        if (selected.includes('world') && !pending && weather) summary.textContent += ' · ' + weather;
-        reload.disabled = !key || pending;
+        if (selected.includes('world') && !pending && weather && String(weather).length<=18) summary.textContent += ' · ' + weather;
+        reload.disabled = !key;
+        reload.setAttribute('aria-busy',String(pending));
         detail.replaceChildren();
         if (!active || !personality.hidden) return;
         const heading = node('h3',pages.find(([id])=>id===active)[1]); detail.append(heading);
@@ -179,38 +249,54 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             const ctx = snapshot;
             const character = ctx.characters?.[ctx.characterId]?.name || ctx.name2;
             if (ctx.name1 || character) detail.append(node('p',[ctx.name1 && '玩家 · '+ctx.name1,character && '角色 · '+character].filter(Boolean).join('　'),'lr-help'));
-            showPeople(detail,records,ctx.name1||'玩家');
+            showPeople(detail,shown,player);
         }
         for (const [,id,name] of sheets.filter(([page])=>page===active)) {
-            const native = tables.get(id) ?? [];
+            const direct=(tables.get(id)??[]).filter(b=>b.source==='ACU');
             const publicRows = meters.get(id) ?? [];
             const history = [];
             if (id==='3NoMc1wI' && snapshot?.chat) currentState(snapshot.chat,snapshot.chat.length,history);
-            const ledger = active==='profile'?[]:records.filter(e=>fieldSheet(e.field)===id);
-            if(active==='profile' && !native.length && !publicRows.length)continue;
+            const ledger = active==='profile'?[]:shown.filter(e=>fieldSheet(e.field)===id);
+            const count = ledger.length + publicRows.length + history.length + direct.reduce((n,b)=>n+b.rows.length,0);
+            if(!count)continue;
             const block = node('details',null,'lr-sheet-group');
             block.dataset.sheet=id;
-            const count = ledger.length + publicRows.length + history.length + native.reduce((a,b)=>a+b.rows.length,0);
-            block.open = count>0;
+            block.open = true;
             block.append(node('summary',name+' · '+count));
-            for (const data of native) block.append(table(data.headers,data.rows,'卡内资料表'));
-            if (publicRows.length) block.append(table(['卡内对象','字段','当前值'],publicRows,'当前卡变量'));
+            for(const data of direct)block.append(table(data.headers,data.rows,'ACU · 当前表格'));
+            if (publicRows.length) block.append(table(['卡内对象','字段','当前值'],publicRows,'MVU · '+source.source));
             if (history.length) block.append(table(['楼层','累计剧情秒数','回合纪要'],history.reverse(),'当前剧情分支'));
             if (ledger.length) {
-                block.append(table(['对象','项目','当前值','依据'],ledger.map(e=>{
+                block.append(table(['对象','项目','当前值','来源'],ledger.map(e=>{
                     let value=e.value;
                     if(e.field==='技能经验'){
                         const base=ledger.find(r=>r.who===e.who && r.field==='技能' && r.name===e.name)?.value??0;
                         value+=' XP · 熟练 +'+Math.max(base,skillRank(e.value));
                     }
                     if(e.field==='经验'){const l=levelInfo(e.value);value+=' XP · 等级 '+l.level;}
-                    return [e.who,e.field+' / '+e.name,value,e.reason];
+                    return [playerName(e.who,player),fieldLabel(e),value,sourceOf(e)];
                 }),'本局结算'));
             }
-            if (!count) block.append(node('p','本卡资料或本局结算出现相关记录后会显示在这里。','lr-help'));
             detail.append(block);
         }
-        if(!detail.querySelector('[data-sheet]'))detail.append(node('p','本局尚无资料。跑团新楼结算后会在这里显示。','lr-help'));
+        if(!detail.querySelector('[data-sheet]'))detail.append(node('p','本页暂无当前记录。','lr-help'));
+        if(active==='profile' && past.length){
+            const archive=node('details',null,'lr-sheet-group lr-archive');
+            archive.dataset.sheet='history';
+            archive.append(node('summary','历史状态 · '+past.length),node('p','仅供回看，不代表当前状态。','lr-help'),
+                table(['对象','项目','当时记录','来源'],past.map(e=>[playerName(e.who,player),fieldLabel(e),conditionText(e),sourceOf(e)])));
+            detail.append(archive);
+        }
+        for(const [,id,name] of sheets.filter(([page])=>page===active)){
+            for(const data of tables.get(id)??[]){
+                if(data.source==='ACU')continue;
+                const block=node('details',null,'lr-sheet-group lr-reference');
+                block.dataset.sheet='reference-'+id;
+                block.append(node('summary',data.source+' · '+name+' · '+data.rows.length),
+                    table(data.headers,data.rows,'世界书 / 卡内表，仅供参考'));
+                detail.append(block);
+            }
+        }
         const house=houseRules(profile?.houseRules), groups=enabledRules(profile?.rpgFlags);
         const entries=guide.filter(([page,id])=>page===active && groups.some(group=>group.id===id));
         const rules = node('details',null,'lr-sheet-group'); rules.append(node('summary','本局判定规则'));
@@ -228,44 +314,85 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         filterRows();
     }
     let loading,booksDirty=true;
-    function sync(force=false) {
-        const ctx=getContext(),selection=getPages();
-        if(!force && !stale && getKey()===key && loadedCard===ctx?.characters?.[ctx.characterId] &&
-            loadedSelection===selection.join(','))return pending?loading:undefined;
-        return loading=load(ctx,selection,force);
-    }
-    async function load(ctx,selected,force) {
-        const nextKey = getKey(), selection=selected.join(',');
-        const card=ctx?.characters?.[ctx.characterId];
-        loadedSelection=selection;
-        stale=false;booksDirty=false;
-        const serial = ++revision;
-        if (nextKey !== key || card!==loadedCard) { active = null; filter.value=''; records = []; tables = new Map(); }
-        loadedCard=card;
-        key = nextKey; snapshot = key ? ctx : null; partial = false; pending = Boolean(key);
-        if(force && key)records=Object.values(visibleState(ctx,characterState(ctx,getProfile?.())).entries).filter(isCurrent);
-        render();
-        if (!key) return;
-        try {
-            const result = await currentTables(ctx,selected);
-            if (serial !== revision || getKey()!==key) return;
-            const current=getContext();
-            if(current?.characters?.[current.characterId]!==card){stale=booksDirty=true;return;}
-            if(result.cast)rememberCast(ctx,result.cast);
-            if(result.boundaries)rememberRpgScene(ctx,result.boundaries);
-            tables = result.tables; partial = result.partial;
-        } catch { if (serial === revision) partial = true; }
-        finally { if (serial === revision) { pending = false; render(); } }
-    }
-    function refresh(state) {
-        if (getKey()!==key || root.querySelector('.lr-shell').open) sync();
-        const ctx = getContext();
+    function readBranch(ctx,state){
         snapshot=key?ctx:null;
-        const current=key && ctx?.chat ? state ?? visibleState(ctx,characterState(ctx,getProfile?.())):null;
+        const current=snapshot?.chat ? state ?? visibleState(ctx,characterState(ctx,getProfile?.())):null;
         unmatched=current?.unmatched??0;
+        lastReceipt=current?.lastReceiptFloor??0;
+        player=current?.player || snapshot?.name1 || '玩家';
+        const rows=terminalRows(current,player);
+        records=rows.current;
+        past=rows.history;
         const clock=root.closest('#lr-settings-dialog')?.querySelector('#lr-clock');
         if(clock)clock.title=clock.lastElementChild.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);
-        records=Object.values(current?.entries??{}).filter(isCurrent);
+    }
+    function sync(force=false,state) {
+        const ctx=getContext(),selection=getPages();
+        const sameBranch=!live || (loadedLength===ctx?.chat?.length && loadedSwipe===ctx?.chat?.at(-1)?.swipe_id);
+        if(!force && !stale && !booksDirty && sameBranch && getKey()===key && loadedBook===ctx?.chatMetadata?.world_info && loadedCard===ctx?.characters?.[ctx.characterId] &&
+            loadedSelection===selection.join(','))return pending?loading:undefined;
+        return loading=load(ctx,selection,force,state);
+    }
+    async function load(ctx,selected,force,state) {
+        const nextKey = getKey(), selection=selected.join(',');
+        const card=ctx?.characters?.[ctx.characterId];
+        const length=ctx?.chat?.length,swipe=ctx?.chat?.at(-1)?.swipe_id;
+        loadedLength=length;loadedSwipe=swipe;
+        loadedSelection=selection;
+        loadedBook=ctx?.chatMetadata?.world_info;
+        stale=false;booksDirty=false;
+        const serial = ++revision;
+        if (nextKey !== key || card!==loadedCard) { active = null; filter.value=''; }
+        loadedCard=card;
+        key = nextKey; partial = false; pending = Boolean(key);
+        // Never mix last fetch's rows with a newly selected branch, even if
+        // the next book read fails. Local data can be shown synchronously.
+        tables=new Map();live=refreshed=false;
+        if(key){
+            rememberCast(ctx,new Map());
+            rememberRpgScene(ctx,new Map());
+        }
+        readBranch(ctx,state);
+        render();
+        if (!key) return;
+        const currentRequest=()=>{
+            if(serial!==revision || getKey()!==nextKey || getPages().join(',')!==selection)return false;
+            const now=getContext();
+            return !stale && now?.characters?.[now.characterId]===card && now?.chatMetadata?.world_info===loadedBook &&
+                now?.chat?.length===length && now?.chat?.at(-1)?.swipe_id===swipe;
+        };
+        try {
+            const result = await currentTables(ctx,selected,force);
+            if(!currentRequest())return;
+            // The active book is already valid while optional ACU data is
+            // loading. A slow export must not erase this turn's cast.
+            if(result.cast)rememberCast(ctx,result.cast);
+            if(result.boundaries)rememberRpgScene(ctx,result.boundaries);
+            let view;
+            try { view=await liveTables(ctx,selected,result,getContext); }
+            catch { view={...result,partial:true}; }
+            if(!currentRequest())return;
+            if(view.cast && view.cast!==result.cast)rememberCast(ctx,view.cast);
+            if(view.boundaries && view.boundaries!==result.boundaries)rememberRpgScene(ctx,view.boundaries);
+            tables=referenceTables(view.tables);partial=view.partial;live=view.live;
+        } catch { if (serial === revision) partial = true; }
+        finally {
+            if(serial===revision){
+                if(!currentRequest()){
+                    stale=booksDirty=true;
+                    return sync();
+                }
+                pending=false;refreshed=force;
+                readBranch(getContext());
+                render();
+            }
+        }
+    }
+    function refresh(state) {
+        const before=revision;
+        if (getKey()!==key || root.querySelector('.lr-shell').open) sync(false,state);
+        if(before!==revision)return;
+        readBranch(getContext(),state);
         render();
     }
     root.querySelector('.lr-shell').addEventListener('toggle',()=>{if(root.querySelector('.lr-shell').open)sync();});
@@ -274,11 +401,5 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         stale=true;
         if(root.querySelector('.lr-shell').open) refresh();
     }
-    function ready(){
-        const ctx=getContext();
-        if(booksDirty || getKey()!==key || loadedCard!==ctx?.characters?.[ctx.characterId] ||
-            loadedSelection!==getPages().join(','))return sync();
-        return pending?loading:undefined;
-    }
-    return {refresh,invalidate,ready};
+    return {refresh,invalidate,ready:()=>sync()};
 }

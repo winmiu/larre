@@ -5,8 +5,10 @@ import {personalityRecord,storyQuote} from './personality.js';
 import {visibleBody} from './negotiation.js';
 import {reviewCare} from './rpg-care.js';
 import {floorExpression,settleTrait} from './expression.js';
-import {rpgExpression,settleRpgTrait,traitSources} from './rpg-traits.js';
-import {rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
+import {rpgExpression,settleRpgTrait,traitSources,traitAuditTerms} from './rpg-traits.js';
+import {liveTables,watchTables} from './live-tables.js';
+import {rememberCast} from './cast.js';
+import {rememberRpgScene,rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
 import {reviewBargain} from './rpg-terms.js';
 import {boundaryFor,boundaryPrompt,unverified,withNegotiation} from './world-boundary.js';
 import {cardMeters,snapshotFor} from './scene-data.js';
@@ -18,7 +20,7 @@ import { judgeFloor, supportedProfiles } from './profile-judge.js';
 import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry } from './floating-entry.js';
-import {selectedPages} from './rpg-sheets.js';
+import {currentTables,selectedPages} from './rpg-sheets.js';
 import { prepareCampaign, prepareInline, readInlinePlan, settleInline, narration, confirmCampaign } from './rpg-host.js';
 import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
@@ -360,6 +362,12 @@ async function rerollFloor() {
     }
 }
 
+function markTraitStage(pending,stage){
+    const decision=pending?.turn?.rpgTrait;
+    if(!decision || pending.report?.mode!=='plus' || decision.token!==pending.turn.token || pending.key!==chatKey())return;
+    decision.stage=stage;
+}
+
 function finishPending() {
     if (pendingVerdict?.timer) clearTimeout(pendingVerdict.timer);
     pendingVerdict = null;
@@ -388,7 +396,9 @@ function generationEnded() {
     pending.timer = setTimeout(() => {
         if (pendingVerdict !== pending) return;
         if (!pending.fixed) pending.log('未收到可确认的正文裁定。本楼保留原骰点。', 'notice');
+        markTraitStage(pending,'missing');
         finishPending();
+        renderCampaign?.();
     }, 3000);
 }
 
@@ -514,6 +524,7 @@ function receiveVerdict(id, type) {
         }
     }
     const settleBehavior=pending.report.mode==='plus'?settleRpgTrait:settleTrait;
+    markTraitStage(pending,foreignRecord?'missing':'received');
     if (!foreignRecord && settleBehavior(msg,pending)) ctx.updateMessageBlock?.(id,msg);
     if(!foreignRecord)for(const claim of unverified(pending.boundary,msg.mes))
         pending.log('正文待核 · '+claim.reason+'。保留原文，不据此授予权限或知识。','notice');
@@ -623,6 +634,21 @@ function logDiceUsage(turn, log) {
     log('本楼已用 ' + used + '/' + total + ' 颗，未用 ' + (total - used) + ' 颗。');
 }
 
+// A host can start a generation before it mounts the settings drawer.
+// Resolve the same sources even when there is no visible terminal yet.
+async function readBeforeMount(ctx,profile,key,log){
+    const player=ctx.chat[playerIndex(ctx)],selected=selectedPages(profile);
+    const current=()=>!terminal && key===chatKey() && player===context()?.chat?.[playerIndex(context())];
+    try{
+        const data=await currentTables(ctx,selected);
+        if(!current())return;
+        rememberCast(ctx,data.cast);
+        rememberRpgScene(ctx,data.boundaries);
+        const view=await liveTables(ctx,selected,data,context);
+        if(current() && view.partial)log('部分关联资料读取失败，本楼使用已读取的资料。','notice');
+    }catch{if(current())log('关联资料暂不可用，本楼只读卡内资料。','notice');}
+}
+
 // SillyTavern reads this one named prompt while assembling its own generation request.
 globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _contextSize, abort, type = 'normal') {
     if (!Object.hasOwn(generationNames, type)) {
@@ -647,7 +673,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             if (cfg.judgeEnabled || plus) abort(true);
             return;
         }
-        const loading=plus && terminal?.ready();
+        if(plus)watchTables(()=>terminal?.invalidate(true));
+        const loading=plus && (terminal?terminal.ready():readBeforeMount(ctx,profile,key,log));
         if(loading){
             const last=ctx.chat[playerIndex(ctx)];
             let timer;
@@ -734,15 +761,19 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const index=playerIndex(ctx);
         const facts=cardMeters(ctx,index);
         const bounds=inline?.boundary??boundary??(plus?rpgScene(ctx,index):boundaryFor(ctx,index));
+        const previousTrait=turn.rpgTrait;
         const hint=plus?rpgExpression(ctx,turn,facts,index,bounds,rand01):floorExpression(ctx,turn,facts,index);
         const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
             facts.source+' · 识别人物 '+facts.actors.size;
-        log('资料 · '+sourceInfo+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+hint.reason);
+        const drawInfo=!plus?'':!hint.check?'未掷骰，未加性格提示 · ':
+            previousTrait===turn.rpgTrait?'沿用本楼骰点 · ':'本机检定 · ';
+        log('资料 · '+sourceInfo+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+drawInfo+hint.reason);
+        if(plus && hint.line)log('性格提示 · '+hint.line.split('末附<!--LP-')[0]);
         const playerScene=inline?.hints?.playerScene??campaign?.playerScene;
         if(plus && playerScene)log('本楼提示 · 玩家取舍依本人设和明示意愿'+(playerScene==='choice'?'':' · 施救条件和实际效果分开判'));
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const rule=plus?rpgBoundaryPrompt(bounds):boundaryPrompt(bounds,true);
-        if(rule)log(rule);
+        if(rule)log((plus?'通用剧情边界 · ':'')+rule);
         const forecast=judged?classicForecast(turn,bounds):null;
         const prompt=[!inline && !campaign && !turn.verdict && rule,campaign && bounds.principle && '【原设】'+bounds.principle,
             hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
@@ -759,12 +790,14 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
         pendingVerdict = {turn, key, type, log, campaign, inline, report, forecast, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
+        markTraitStage(pendingVerdict,'prepared');
         if(plus && type==='continue')pendingVerdict.continuation=continuationFor(ctx,report,hint);
         injectedChat = key;
         const types = ctx.eventTypes ?? ctx.event_types ?? {};
         const modern = Boolean(types.GENERATE_AFTER_DATA);
         const tag = requestTag(++requestNumber);
         delivery = {prompt, tag, key, type, log, modern, audit:plus, workflows:workflowCandidates(ctx,type),
+            terms:plus?traitAuditTerms(ctx,index,hint,facts):[],
             typed:!!types.CHAT_COMPLETION_SETTINGS_READY, interleaved:backgroundRuns !== startingBackgroundRuns};
         // Only tag the transient generation copy, never the saved player message or assistant prefill.
         const player = requestChat.findLastIndex(m => m?.is_user && typeof m.mes === 'string');
@@ -778,6 +811,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             () => injectedChat === key && chatKey() === key && isEnabledHere());
         updateRerollButton();
         if(inline){
+            renderCampaign?.();
             log(label+' · 随主楼生成，'+prompt.length+' 字符，额外模型请求 0 次。'+(inline.hints.cue?'已提示留意'+inline.hints.cue+'相关行动。':''));
             const stats=statHint(inline.state,inline.hints.text);
             if(stats)log('本楼判定已带入 · '+stats);
@@ -835,6 +869,7 @@ function afterData(data, dryRun) {
 }
 
 function logPlacement(d,outgoing) {
+    if(d.audit && d.prompt.includes('【本楼行为】'))markTraitStage(pendingVerdict,'sent');
     const report=pendingVerdict?.report;
     if(report?.supply?.source==='inline' && !report.reused) {
         report.supply.confirmed=true;
@@ -849,6 +884,12 @@ function logPlacement(d,outgoing) {
         const copies=count(d.prompt),behavior=count('【本楼行为】');
         d.log('请求核对 · 本楼 larre 提示 '+copies+' 份 · 性格提示标记 '+behavior+' 处 · 提示共 '+d.prompt.length+' 字符。',
             copies!==1 || behavior!==Number(d.prompt.includes('【本楼行为】'))?'notice':'info');
+        const terms=d.terms.map(word=>{
+            const own=(d.prompt.split(word).length-1)*copies,all=count(word);
+            return all?'「'+word+'」larre 内 '+own+' 处，其他部分 '+(all-own)+' 处':'';
+        }).filter(Boolean);
+        if(terms.length)d.log('性格词核对 · '+terms.join(' / ')+'。仅计字面出现，其他部分含卡、世界书、预设或聊天。');
+        if(d.prompt.includes('【本楼行为】'))renderCampaign?.();
     }
     d.log(d.preset ? '已放入预设指定位置（{{larre}}）。' : d.workflow ?
         '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : 'larre 判定提示已自动注入本次主楼请求。');
@@ -1259,6 +1300,7 @@ function buildUI() {
     });
     terminal = setupTerminal(root, context, chatKey, ()=>selectedPages(chatKey() ? profileFor(initSettings()) : null),
         ()=>chatKey() ? profileFor(initSettings()) : null,()=>renderCampaign?.());
+    watchTables(()=>terminal?.invalidate(true));
     renderCampaign=setupCampaignPanel(root,{ctx:context,profile:()=>chatKey()?profileFor(initSettings()):null,
         settings:initSettings,refreshWeights:renderRows,refreshRules:terminal.refresh,
         refreshTerminal:terminal.refresh,
@@ -1406,7 +1448,14 @@ export function onActivate() {
     if (types.GENERATION_STOPPED) ctx.eventSource.on(types.GENERATION_STOPPED, () => {
         judgeJob?.abort();
         pendingVerdict?.log('生成已停止，本楼保留当前骰点。', 'notice');
+        const pending=pendingVerdict,live=context(),player=live?.chat?.at(-1);
+        markTraitStage(pending,'stopped');
+        if(pending?.report.mode==='plus' && pending.key===chatKey() && player?.is_user &&
+            player.extra?.[FLOOR_FIELD]===pending.turn && pending.report.text===stringHash(String(player.mes??''))){
+            Promise.resolve(live.saveChat?.()).catch(()=>pending.log('本楼进度未保存到磁盘。','error'));
+        }
         finishPending(); clearInjection();
+        renderCampaign?.();
     });
     if (types.CHAT_CHANGED) ctx.eventSource.on(types.CHAT_CHANGED,chatChanged);
     if (types.CHAT_CREATED) ctx.eventSource.on(types.CHAT_CREATED,chatChanged);
