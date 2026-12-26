@@ -88,7 +88,7 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
     signal.throwIfAborted();
     const system=campaignInstructions({...frame,turn,facts});
     const data=[facts.fields,facts.lore && '相关设定 '+facts.lore,'最近剧情\n'+facts.recent].filter(Boolean).join('\n');
-    const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:data}],signal,Math.min(2800,768+frame.limit*100));
+    const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:data}],signal,Math.min(2800,768+frame.limit*100),turn);
     signal.throwIfAborted();
     let plan=readPlan(response,frame.scope);
     const pending=frame.boundary.cases.find(c=>c.negotiation && c.pending);
