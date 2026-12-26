@@ -1,17 +1,17 @@
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
-import { beginRun } from './run-log.js';
+import { beginRun, logSettlement } from './run-log.js';
 import {personalityRecord,storyQuote} from './personality.js';
 import {visibleBody} from './negotiation.js';
 import {reviewCare} from './rpg-care.js';
 import {floorExpression,settleTrait} from './expression.js';
-import {rpgExpression,withTraitRecord,settleRpgTrait,traitSources,traitAuditTerms} from './rpg-traits.js';
+import {rpgExpression,withTraitRecord,settleRpgTrait,traitSources} from './rpg-traits.js';
 import {liveTables,watchTables} from './live-tables.js';
 import {rememberCast} from './cast.js';
-import {rememberRpgScene,rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
+import {rememberRpgScene,rpgScene,rpgBoundaryPrompt} from './rpg-scene.js';
 import {reviewBargain} from './rpg-terms.js';
 import {boundaryFor,boundaryPrompt,unverified,withNegotiation} from './world-boundary.js';
-import {cardMeters,snapshotFor} from './scene-data.js';
+import {cardMeters,rpgSnapshot,sourceLabel} from './scene-data.js';
 import {timeRule,timeFields} from './story-clock.js';
 import { inspectReply, inspectVerdict, readRecord, storyPool, storyPrompt, classicForecast, confirmClassic } from './story-turn.js';
 import { budgetSlot, placeInChat, placeInText, presentIn, presetSlot, requestTag } from './delivery.js';
@@ -22,11 +22,11 @@ import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry } from './floating-entry.js';
 import {currentTables,selectedPages} from './rpg-sheets.js';
 import { prepareCampaign, prepareInline, readInlinePlan, settleInline, narration, confirmCampaign } from './rpg-host.js';
-import { describeTurn, attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
+import { attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
 import {confirmDossier, dossierFor, withDossier} from './rpg-dossier.js';
-import {classicStats,statHint} from './character-stats.js';
+import {classicStats} from './character-stats.js';
 import {houseRules} from './house-rules.js';
 import {applyDefaultScheme} from './rule-manager.js';
 import {stageRules,restoreRules} from './rule-recovery.js';
@@ -474,9 +474,7 @@ function receiveInline(ctx, msg, id, pending) {
         turn.campaign = receipt;
         delete turn.campaignIssue;
         pending.report.counts=receipt.counts;
-        if(receipt.rolls.some(r=>!r.skipped) && !receipt.notes.some(n=>/谈判漏判|与所报结果不符/.test(n)))log(record.use===1?'主楼确认沿用预判，本机已复算。':
-            record.expected===undefined?'已按主楼提供的条件和本楼骰序计算。':'主楼所报成败与本机计算一致。');
-        log(describeTurn(receipt),receipt.ledgerIssue?'notice':'info');
+        logSettlement(log,receipt);
     } catch (error) {
         const reason = error instanceof SyntaxError ? '结算 JSON 不完整' : cleanText(error.message,120);
         if (inline.enrollment && dossierFor(ctx,profileFor(initSettings(),pending.key)) === inline.enrollment) {
@@ -559,7 +557,6 @@ function receiveVerdict(id, type) {
             pending.campaign=confirmCampaign(pending.campaign,pending.boundary,msg.mes);
             pending.turn.campaign=pending.campaign;
             pending.report.counts=pending.campaign.counts;
-            pending.log(describeTurn(pending.campaign));
         }
         const warning=reviewBargain(pending.campaign.rolls,msg.mes);
         if(warning)pending.log('正文待核 · '+warning+'。','notice');
@@ -569,7 +566,7 @@ function receiveVerdict(id, type) {
             finishReconcile(pending.campaign,pending.key);
             saveDiceReport(msg,pending.report,pending.personality);
             Promise.resolve(ctx.saveChat?.()).catch(()=>pending.log('本次存档未保存到磁盘。','error'));
-            pending.log(pending.campaign.ledgerIssue || '本楼结算已记入当前剧情分支。',pending.campaign.ledgerIssue?'notice':'info');
+            logSettlement(pending.log,pending.campaign);
             renderCampaign?.();
         }
         return;
@@ -724,7 +721,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
                     if(ctx.saveChat) await ctx.saveChat(); else ctx.saveMetadataDebounced?.();
                 }
                 if(controller.signal.aborted || key!==chatKey() || !isEnabledHere()){abort(true);return;}
-                log(describeTurn(campaign));
+                log(previousCampaign===campaign?'沿用本楼行动裁定。':'独立裁判已完成行动裁定。');
             } catch(error) {
                 if(!controller.signal.aborted || controller.signal.reason==='timeout'){
                     const detail=controller.signal.aborted?'等待超过60秒':error instanceof SyntaxError?'裁判未返回完整 JSON':cleanText(error.message,160);
@@ -768,22 +765,20 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             }
         }
         const index=playerIndex(ctx);
-        const facts=cardMeters(ctx,index);
+        const facts=cardMeters(ctx,index,plus);
         const bounds=inline?.boundary??boundary??(plus?rpgScene(ctx,index):boundaryFor(ctx,index));
         const hint=plus?rpgExpression(ctx,turn,facts,index,rand01):floorExpression(ctx,turn,facts,index);
-        const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
+        const sourceInfo=plus?[facts.source==='未找到 MVU 快照'?'':sourceLabel(facts),traitSources(ctx,index)].filter(Boolean).join(' · '):
             facts.source+' · 识别人物 '+facts.actors.size;
         const sources=(plus?'资料 · '+label+' · ':'资料 · ')+sourceInfo+(facts.limited?' · 读取已达上限':'');
         if(plus){
             log(sources);
             log('性格 · '+hint.reason);
         }else log(sources+' · 性格 · '+hint.reason);
-        const playerScene=inline?.hints?.playerScene??campaign?.playerScene;
-        if(plus && playerScene)log('本楼提示 · 玩家取舍依本人设和明示意愿'+(playerScene==='choice'?'':' · 施救条件和实际效果分开判'));
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const principle=campaign && bounds.principle?'【剧情约束】'+bounds.principle:'';
         const rule=plus?(campaign?principle:rpgBoundaryPrompt(bounds)):boundaryPrompt(bounds,true);
-        if(rule)log(plus?'剧情约束（独立于性格检定） · '+rule.replace('【剧情约束】',''):rule);
+        if(!plus && rule)log(rule);
         const forecast=judged?classicForecast(turn,bounds):null;
         const prompt=[!inline && !campaign && !turn.verdict && rule,principle,
             hint.line && '【本楼行为】'+hint.line,plus?withTraitRecord(basePrompt,turn.token,hint):basePrompt,forecast?.prompt].filter(Boolean).join('\n');
@@ -808,7 +803,6 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const modern = Boolean(types.GENERATE_AFTER_DATA);
         const tag = requestTag(++requestNumber);
         delivery = {prompt, tag, key, type, log, modern, audit:plus, workflows:workflowCandidates(ctx,type),
-            terms:plus?traitAuditTerms(ctx,index,hint,facts):[],
             typed:!!types.CHAT_COMPLETION_SETTINGS_READY, interleaved:backgroundRuns !== startingBackgroundRuns};
         // Only tag the transient generation copy, never the saved player message or assistant prefill.
         const player = requestChat.findLastIndex(m => m?.is_user && typeof m.mes === 'string');
@@ -821,18 +815,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         ctx.setExtensionPrompt(PROMPT_KEY, slot, IN_CHAT, EVENT_DEPTH, false, SYSTEM_ROLE,
             () => injectedChat === key && chatKey() === key && isEnabledHere());
         updateRerollButton();
-        if(inline){
-            renderCampaign?.();
-            log(label+' · 随主楼生成，'+prompt.length+' 字符，额外模型请求 0 次。'+(inline.hints.cue?'已提示留意'+inline.hints.cue+'相关行动。':''));
-            const stats=statHint(inline.state,inline.hints.text);
-            if(stats)log('本楼判定已带入 · '+stats);
-            if(inline.preview?.negotiation){
-                const r=inline.preview;
-                log('首项谈判预判 · '+r.who+' '+r.total+' 对 '+r.other+' '+r.dc+'，'+concession(r)+'。仅谈判实际发生且为首项时沿用，不含第三方执行。');
-            }else if(inline.preview)log('已按一般难度预算「'+inline.preview.name+'」，待主楼结合情境确认条件，尚未结算。');
-            return;
-        }
-        if(campaign){log(label+' · 已准备本楼结算。','info',prompt);return;}
+        // Keep the RPG prompt transient. The drawer renders from finally.
+        if(plus)return;
         log(label + ' · ' + source + '第 ' + turn.revision + ' 组 · d100=' + floorDice(turn).join(',') + '。');
         const requests = judgeCancelled ? '之前启动的裁判已取消。' : (reused?'沿用本楼已确认裁定。':'') + 'larre 模型请求 ' + (judged ? 1 : 0) + ' 次。';
         log((turn.verdict ? '已准备本楼已确认裁定。' : '已准备同次裁定。') + prompt.length + ' 字符，' + requests, 'info', prompt);
@@ -893,14 +877,14 @@ function logPlacement(d,outgoing) {
             typeof content==='string'?[content]:Array.isArray(content)?content.filter(p=>p?.type==='text' && typeof p.text==='string').map(p=>p.text):[]);
         const count=word=>texts.reduce((n,s)=>n+s.split(word).length-1,0);
         const copies=count(d.prompt),behavior=count('【本楼行为】');
-        d.log('请求核对 · 本楼 larre 提示 '+copies+' 份 · 性格提示标记 '+behavior+' 处 · 提示共 '+d.prompt.length+' 字符。',
-            copies!==1 || behavior!==Number(d.prompt.includes('【本楼行为】'))?'notice':'info');
-        const terms=d.terms.map(word=>{
-            const own=(d.prompt.split(word).length-1)*copies,all=count(word);
-            return all?'「'+word+'」larre 内 '+own+' 处，其他部分 '+(all-own)+' 处':'';
-        }).filter(Boolean);
-        if(terms.length)d.log('性格词核对 · '+terms.join(' / ')+'。仅计字面出现，其他部分含卡、世界书、预设或聊天。');
+        const valid=copies===1 && behavior===Number(d.prompt.includes('【本楼行为】'));
+        if(!valid)d.log('注入核对异常 · 本楼提示 '+copies+' 份 · 性格标记 '+behavior+' 处。','notice');
+        else if(!d.placementLogged){
+            d.log('已核对正文注入 1 份 · '+d.prompt.length+' 字符。');
+            d.placementLogged=true;
+        }
         if(d.prompt.includes('【本楼行为】'))renderCampaign?.();
+        return;
     }
     d.log(d.preset ? '已放入预设指定位置（{{larre}}）。' : d.workflow ?
         '已自动注入预设「' + d.workflow + '」的写作前判定步骤。' : 'larre 判定提示已自动注入本次主楼请求。');
@@ -921,7 +905,7 @@ function checkOutgoing(data) {
     if (!result.existing) { d.preset = result.preset; d.workflow = result.workflow; }
     d.sent = true;
     logPlacement(d,data.messages);
-    d.log('已在酒馆发往接口的正文请求中核对到 larre。');
+    if(!d.audit)d.log('已在酒馆发往接口的正文请求中核对到 larre。');
 }
 
 function customize(cfg) {
@@ -1432,14 +1416,14 @@ export function onActivate() {
         const ctx=context(),last=ctx?.chat?.at(-1),key=chatKey(),serial=++syncId;
         if(!key || !last || !isEnabledHere() || !root?.querySelector('.lr-shell')?.open)return;
         const swipe=last.swipe_id;
-        let previous=snapshotFor(ctx);
+        let previous=rpgSnapshot(ctx);
         const signature=source=>{try{return JSON.stringify(source.data);}catch{return source.data;}};
         let fingerprint=signature(previous);
         for(const ms of [250,1200,4000,12000])setTimeout(()=>{
             if(serial!==syncId || !extensionActive || chatKey()!==key || !root?.querySelector('.lr-shell')?.open)return;
             const live=context();
             if(live?.chat?.at(-1)!==last || last.swipe_id!==swipe)return;
-            const next=snapshotFor(live),hash=signature(next);
+            const next=rpgSnapshot(live),hash=signature(next);
             if(hash===fingerprint && previous.index===next.index)return;
             previous=next;fingerprint=hash;
             renderCampaign?.();

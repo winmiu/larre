@@ -3,7 +3,7 @@ import {liveTables} from './live-tables.js';
 import {rememberCast} from './cast.js';
 import {rememberRpgScene} from './rpg-scene.js';
 import {bindPersonality} from './personality.js';
-import {snapshotFor,visibleState} from './scene-data.js';
+import {rpgSnapshot,sourceLabel,visibleState} from './scene-data.js';
 import { guide } from './rpg-guide.js';
 import { currentState } from './rpg-engine.js';
 import { clockLabel } from './story-clock.js';
@@ -63,8 +63,8 @@ function fieldLabel(e){
 }
 // Attributes from a card can also become a dossier baseline. Display the
 // original MVU value once, except when a manual override is in effect.
-function currentValues(snapshot,selected,records,player){
-    const meters=nativeMeters(snapshot,selected),redundant=new Set();
+function currentValues(snapshot,selected,records,player,source){
+    const meters=nativeMeters(snapshot,selected,source),redundant=new Set();
     const keys=new Map(records.map(e=>[JSON.stringify([playerName(e.who,player),e.field,e.name]),e]));
     for(const [id,rows] of meters){
         const shown=rows.filter(([path,name,value])=>{
@@ -214,8 +214,8 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if(!personality.hidden){detail.hidden=true;renderPersonality();}
         filter.hidden = !active || !personality.hidden;
         matches.hidden = true;
-        const {meters,shown}=currentValues(snapshot,selected,records,player);
-        const source=snapshotFor(snapshot);
+        const source=rpgSnapshot(snapshot);
+        const {meters,shown}=currentValues(snapshot,selected,records,player,source);
         const visibleTables=[...tables].filter(([id])=>selected.includes(sheetPage(id))).flatMap(([,blocks])=>blocks);
         const liveCount=visibleTables.filter(b=>b.source==='ACU').length;
         const referenceCount=visibleTables.length-liveCount;
@@ -225,7 +225,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             const hasData=records.some(e=>selected.includes(sheetPage(fieldSheet(e.field)))) || meters.size;
             if(refreshed && !partial)lines.push('已刷新');
             lines.push(latest?'消息 #'+latest:'暂无消息');
-            if(source.data)lines.push('MVU '+source.source);
+            if(source.data)lines.push(sourceLabel(source));
             else if(source.index>=0)lines.push(source.source);
             if(live || liveCount)lines.push('ACU '+liveCount+' 张');
             lines.push(pending?'正在读取资料表…':'世界书 / 卡内表 '+referenceCount+' 张');
@@ -264,7 +264,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
             block.open = true;
             block.append(node('summary',name+' · '+count));
             for(const data of direct)block.append(table(data.headers,data.rows,'ACU · 当前表格'));
-            if (publicRows.length) block.append(table(['卡内对象','字段','当前值'],publicRows,'MVU · '+source.source));
+            if (publicRows.length) block.append(table(['卡内对象','字段','当前值'],publicRows,sourceLabel(source)));
             if (history.length) block.append(table(['楼层','累计剧情秒数','回合纪要'],history.reverse(),'当前剧情分支'));
             if (ledger.length) {
                 block.append(table(['对象','项目','当前值','来源'],ledger.map(e=>{
@@ -336,7 +336,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         records=rows.current;
         past=rows.history;
         const clock=root.closest('#lr-settings-dialog')?.querySelector('#lr-clock');
-        if(clock)clock.title=clock.lastElementChild.textContent=clockLabel(current,snapshot?.chatMetadata?.variables?.stat_data);
+        if(clock)clock.title=clock.lastElementChild.textContent=clockLabel(current,rpgSnapshot(snapshot).data);
     }
     function sync(force=false,state) {
         const ctx=getContext(),selection=getPages();

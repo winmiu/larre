@@ -1,22 +1,44 @@
+import {asStats,liveStats,messageStats,statusPanel} from './rpg-sources.js';
+
 // Read only the selected reply. Never union old swipes or deleted properties.
 const tree=v=>v && typeof v==='object' && !Array.isArray(v);
-export function snapshotFor(ctx,end=ctx?.chat?.length??0){
+export function snapshotFor(ctx,end=ctx?.chat?.length??0,rpg=false){
+    let recent=2;
     for(let i=end-1;i>=0;i--){
         const m=ctx.chat[i];if(!m || m.is_system)continue;
-        const id=m.swipe_id??0;
-        const vars=Array.isArray(m.variables)?m.variables[id]:m.variables?.[id]??m.variables;
-        const alt=m.swipe_info?.[id]?.extra;
-        const data=vars?.stat_data??alt?.stat_data??(!m.swipe_info || (id===0 && m.swipe_info.length<=1)?m.extra?.stat_data:null);
+        let data;
+        if(rpg){
+            data=messageStats(m);
+            if(!data && recent>0)data=liveStats(ctx,{type:'message',message_id:i});
+            recent--;
+        }else{
+            const id=m.swipe_id??0;
+            const vars=Array.isArray(m.variables)?m.variables[id]:m.variables?.[id]??m.variables;
+            const alt=m.swipe_info?.[id]?.extra;
+            data=vars?.stat_data??alt?.stat_data??(!m.swipe_info || (id===0 && m.swipe_info.length<=1)?m.extra?.stat_data:null);
+        }
         if(tree(data))return Object.keys(data).length?{data,source:'#'+(i+1),index:i}:
             {data:null,source:'#'+(i+1)+' 的 MVU 快照为空',index:i};
     }
-    const data=ctx?.chatMetadata?.variables?.stat_data;
+    const stored=ctx?.chatMetadata?.variables?.stat_data;
+    const data=rpg?asStats(stored)??liveStats(ctx,{type:'chat'}):stored;
     if(tree(data))return Object.keys(data).length?{data,source:'聊天变量',index:-1}:
         {data:null,source:'聊天 MVU 快照为空',index:-1};
     const ext=!ctx?.groupId && ctx?.characters?.[ctx.characterId]?.data?.extensions;
-    const base=(ext?.tavern_helper?.variables??ext?.TavernHelper_characterScriptVariables)?.stat_data;
+    const base=rpg?asStats(ext?.tavern_helper?.variables?.stat_data)??asStats(ext?.TavernHelper_characterScriptVariables?.stat_data)??
+        liveStats(ctx,{type:'character'}):(ext?.tavern_helper?.variables??ext?.TavernHelper_characterScriptVariables)?.stat_data;
     if(tree(base) && Object.keys(base).length)return {data:base,source:'角色卡变量',index:-1};
     return {data:null,source:'未找到 MVU 快照',index:-1};
+}
+
+export function rpgSnapshot(ctx,end=ctx?.chat?.length??0){
+    const snap=snapshotFor(ctx,end,true);
+    if(snap.source==='未找到 MVU 快照')return statusPanel(ctx,end)??snap;
+    return snap;
+}
+export function sourceLabel(value){
+    if(value.panel || value.source.includes('MVU'))return value.source;
+    return 'MVU '+value.source;
 }
 
 const aliases=new Map(Object.entries({好感:'好感度',affection:'好感度',trust:'信任度',疲劳度:'疲劳',受伤:'伤势',inventory:'背包',is_present:'在场'}));
@@ -31,9 +53,9 @@ export const mainName=ctx=>ctx.characters?.[ctx.characterId]?.name || ctx.name2 
 export function actorKey(who,field,name){
     return JSON.stringify([who,field,name]);
 }
-export function cardMeters(ctx,index){
+export function cardMeters(ctx,index,rpg=false){
     const end=index<0?ctx.chat.length:index+1;
-    const snap=snapshotFor(ctx,end),main=mainName(ctx);
+    const snap=rpg?rpgSnapshot(ctx,end):snapshotFor(ctx,end),main=mainName(ctx);
     const text=String(ctx.chat[index]?.mes??'').slice(-1500);
     const owned=new Set(),protectedFields=new Set(),meters=[],actors=new Map();
     let left=16000;
@@ -75,11 +97,13 @@ export function cardMeters(ctx,index){
         const order=counts.get(m.owner)??0;counts.set(m.owner,order+1);
         return {...m,order};
     }).sort((a,b)=>a.order-b.order || b.rank-a.rank);
-    return {owned:[...owned],protectedFields:[...protectedFields],actors,source:snap.source,
+    // A generated status panel is a reference. It cannot own ledger fields
+    // or prevent a new injury, relationship change or other update.
+    return {owned:snap.panel?[]:[...owned],protectedFields:snap.panel?[]:[...protectedFields],actors,source:snap.source,panel:!!snap.panel,
         meters:Object.fromEntries(keep.slice(0,80).map(m=>[m.path,m.value])),limited:left<0};
 }
 export function visibleState(ctx,state,index=-1){
-    const {protectedFields,actors}=cardMeters(ctx,index);
+    const {protectedFields,actors}=cardMeters(ctx,index,true);
     if(actors.size || protectedFields.length)state={...state,actors,protectedFields};
     if(!protectedFields.length)return state;
     const keys=new Set(protectedFields);

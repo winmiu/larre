@@ -8,6 +8,7 @@ import {playerName} from './rpg-dossier.js';
 import {gameNumber, rollCounts} from './dice-report.js';
 import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep,critical} from './condition.js';
 import {failedCare} from './rpg-care.js';
+import {messageStats} from './rpg-sources.js';
 import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
 import {markChange} from './ledger-age.js';
 
@@ -36,8 +37,7 @@ export function currentState(chat, end=chat.length, history) {
   if(msg?.is_user){player=msg;continue;}
   if(!msg || msg.is_system) continue;
   const alt=msg.swipe_info?.[msg.swipe_id]?.extra;
-  const vars=msg.variables?.[msg.swipe_id??0]??msg.variables;
-  const {clock:native,date}=cardTime(vars?.stat_data??alt?.stat_data??msg.extra?.stat_data);
+  const {clock:native,date}=cardTime(messageStats(msg));
   const dateChanged=date && date!==state.lastDate;
   if(dateChanged)state.date=state.lastDate=date;
   const priorClock=state.clock;

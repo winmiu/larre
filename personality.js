@@ -207,7 +207,7 @@ export function personalityRecord(ctx,facts,hint){
 }
 
 export function personalityList(ctx,rpg=false,target){
-    const facts=cardMeters(ctx,-1),main=mainName(ctx);
+    const facts=cardMeters(ctx,-1,rpg),main=mainName(ctx);
     const people=new Map();
     function get(who){
         if(!people.has(who))people.set(who,{who,rows:[],...traitsFor(ctx,facts,who)});

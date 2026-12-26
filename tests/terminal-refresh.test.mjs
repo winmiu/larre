@@ -109,6 +109,39 @@ test('out of order and failed table reads cannot restore stale rows or hide newe
     assert.doesNotMatch(home.textContent,/更新参考|纸鹤/);
 });
 
+test('profile and party follow the selected status panel until that reply receives MVU data',async t=>{
+    const c=scenario();
+    const first='<status_panel>\n[存款|39|+1]\n[任溪好感度|43]\n---当前交互NPC列表---\n[NPC_任溪|职业:学徒|计划:保密内容]\n</status_panel>';
+    const second=first.replace('39','58').replace('43','64').replaceAll('任溪','何松');
+    const reply={mes:first,swipe_id:0,swipes:[first,second],variables:[{},{}]};
+    c.chat.push({is_user:true,mes:'继续'},reply);
+    const {panel,home,open,refresh}=setup(t,c);
+    await panel.ready();open('profile');
+    assert.match(home.textContent,/状态栏 #2.*存款.*39/);
+    assert.doesNotMatch(home.textContent,/MVU|学徒|保密内容/);
+    open('party');
+    assert.match(home.textContent,/任溪.*在场.*是/);
+    assert.match(home.textContent,/任溪.*好感度.*43/);
+    assert.doesNotMatch(home.textContent,/何松|学徒|保密内容/);
+
+    reply.swipe_id=1;reply.mes=second;
+    reply.variables[0]={stat_data:{角色:{旧候选:{好感度:77}}}};
+    refresh();await panel.ready();
+    assert.match(home.textContent,/状态栏 #2.*何松.*好感度.*64/);
+    assert.doesNotMatch(home.textContent,/任溪|旧候选|MVU|保密内容/);
+    open('profile');
+    assert.match(home.textContent,/存款.*58/);
+    assert.doesNotMatch(home.textContent,/存款.*39/);
+
+    reply.variables[1]={stat_data:{玩家:{体能:92},角色:{何松:{好感度:81,秘密:'未公开内容'}}}};
+    panel.refresh();
+    assert.match(home.textContent,/MVU #2.*体能.*92/);
+    assert.doesNotMatch(home.textContent,/状态栏 #2|存款/);
+    open('party');
+    assert.match(home.textContent,/MVU #2.*何松.*好感度.*81/);
+    assert.doesNotMatch(home.textContent,/状态栏 #2|好感度.*64|旧候选|保密内容|未公开内容/);
+});
+
 test('a book read finishing after a chat switch can only render the new chat',async t=>{
     const c=scenario();
     let release;

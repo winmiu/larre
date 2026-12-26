@@ -114,6 +114,12 @@ function stateHints(scope,state,facts,hints) {
     const overrides=Object.values(state.entries).filter(e=>e.editId);
     const meters=Object.entries(facts.meters).filter(([k])=>{
         const path=k.split('/'),field=path.pop();
+        if(facts.panel){
+            const actor=path.at(-1);
+            if(actor!=='玩家' && facts.actors?.get(actor)?.present!==true && !hints.text.includes(actor))return false;
+            if(Object.values(state.entries).some(e=>actor==='玩家'?(e.who===state.player || e.who==='玩家') && e.field===field:
+                (e.who===actor && e.field===field || e.name===actor && ['关系','信任'].includes(e.field))))return false;
+        }
         return scope.ids.includes(fieldPage(field)) && !overrides.some(e=>e.field===field &&
             path.some(part=>playerName(part,state.player)===e.who));
     }).slice(0,6)
@@ -124,7 +130,7 @@ function stateHints(scope,state,facts,hints) {
         state.tracked && (scope.allowsField('经验') || scope.allowsField('技能经验'))?
             '检定经验本机记。剧情成长用effects按原名add增量。':'',
         rows.length?'账本='+JSON.stringify(rows):'',
-        meters.length?'原卡只读='+JSON.stringify(meters):'',state.seconds && scope.allowsOp('timers')?'累计秒='+state.seconds:''].filter(Boolean).join(' ');
+        meters.length?(facts.panel?'上楼状态参考=':'原卡只读=')+JSON.stringify(meters):'',state.seconds && scope.allowsOp('timers')?'累计秒='+state.seconds:''].filter(Boolean).join(' ');
 }
 
 function extras(scope,hints,turn,inline) {

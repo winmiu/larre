@@ -13,18 +13,6 @@ export function traitSources(ctx){
     return '世界书性格 '+cast.size+' 人'+(acu?.size?' · ACU 在场 '+[...acu.values()].filter(Boolean).length+' 人':'');
 }
 
-// This is only a local word-count audit. These terms never become prompts.
-export function traitAuditTerms(ctx,index,hint){
-    const terms=hint.check?(hint.check.items??[hint.check]).map(c=>c.trait):[];
-    const cast=castFor(ctx),acu=acuRoster(cast);
-    for(const [who,person] of cast){
-        if(cast.size===1 || acu?.get(who)===true)terms.push(...person.traits.split(/[，,、；;｜|\n]/));
-        if(terms.length>=8)break;
-    }
-    return [...new Set(terms.map(s=>s.trim().replace(/\d+(?:\.\d+)?[%％]$/,'')
-        .replace(/^(?:极度|极其|非常|格外|极端|强烈)(?=.{2})/,'')))].filter(s=>/^[\p{L}]{2,12}$/u.test(s)).slice(0,8);
-}
-
 const detail=check=>(check.items??[check]).map(checkText).join(' / ');
 const freeExample=['人名','性格原词','阈值%','决定','本人行为原句'];
 const repeatExample=['决定','本人行为原句'];
@@ -39,7 +27,7 @@ export function rpgExpression(ctx,turn,facts,index,random=Math.random){
         const intent=safeIntent(fixed.intent);
         const line='同楼沿用'+fixed.who+'的取舍，'+effects.join('、')+
             (intent?'，决定仍为「'+intent+'」':'')+'。不重判，p填决定和本次原句。';
-        return {...fixed,line,example:repeatExample,reason:'沿用本楼已核对的检定 · '+fixed.who+' · '+detail(fixed.check)};
+        return {...fixed,line,example:repeatExample,reason:'沿用本楼已核对的检定'};
     }
     const prior=previousChoice(ctx,index);
     entry.context=prior?.key;
@@ -53,8 +41,7 @@ export function rpgExpression(ctx,turn,facts,index,random=Math.random){
         '知情的主要NPC有新取舍时，依卡、世界书和现状先选相关性格、定阈值%，再顺取性格专用d100='+entry.pool.join(',')+
         '。≤阈值融入行动，未中收住，不改人设和成败。'+explicitTerms(ctx,facts)+
         '同条结算必填p，无取舍填0。通常1项，另有依据才在决定前加第二词和阈值。决定≤12字，原句3至24字。';
-    return {line,example:freeExample,reason:'仅备骰 d100='+entry.pool.join('、')+' · 是否取用、人物和阈值由正文同次判断'+
-        (prior?' · 附 #'+prior.origin+' 的选择供判断是否延续':'')};
+    return {line,example:freeExample,reason:'已备骰，待正文判断'};
 }
 
 // Extend the existing hidden record example, including the time-only
@@ -71,10 +58,10 @@ export function settleRpgTrait(ctx,pending,item){
     const {turn,report,log,facts}=pending,entry=turn.rpgTrait;
     if(!entry || entry.token!==turn.token || !entry.pool)return;
     pending.personality=null;
-    const done=(outcome,status)=>{
+    const done=(outcome,status,summary=status)=>{
         Object.assign(entry,{outcome,status,stage:'received'});
         Object.assign(report,{traitOutcome:outcome,traitStatus:status});
-        log('性格结算 · '+status,['missing','invalid','held'].includes(outcome)?'notice':'info');
+        log('性格结算 · '+summary,['missing','invalid','held'].includes(outcome)?'notice':'info');
     };
     const index=ctx.chat.findLastIndex(m=>m?.is_user),player=ctx.chat[index];
     if(entry.signature!==stringHash(String(player?.mes??'').trim()))return;
@@ -86,7 +73,9 @@ export function settleRpgTrait(ctx,pending,item){
             if(!prior)throw Error('没有可延续的上楼选择');
             report.traitLink=entry.carry=prior.key;
             const state='冷却 · 延续 #'+prior.origin+' '+prior.summary+'，未取新骰';
-            return blocked?done('held',state+'。未核对到新转折，未接受重判，正文待核对'):done('continued',state);
+            const brief='冷却 · 延续 #'+prior.origin+'，未取新骰';
+            return blocked?done('held',state+'。未核对到新转折，未接受重判，正文待核对',brief+'，转折依据不足，正文待核对'):
+                done('continued',state,brief);
         };
         if(!fixed && entry.carry && prior && entry.carry===prior.key)return carry(!choice.carry);
         if(choice.carry){
@@ -131,7 +120,9 @@ export function settleRpgTrait(ctx,pending,item){
         }
         entry.result=result;
         pending.personality=row;
-        done('checked',(change?'转折重判「'+change+'」 · ':'')+who+' · '+detail(check)+' · '+cue+(quote?' · 正文摘录「'+quote+'」':''));
+        const scores=(check.items??[check]).map(c=>'d100='+c.roll+(c.hit?' ≤ ':' > ')+c.rate+'% '+(c.hit?'命中':'未命中'));
+        const brief=(change?'转折重判 · ':'')+scores.join(' · ')+(quote?'':corrected?' · 阈值已复算，正文待核对':' · 未核对到正文摘录');
+        done('checked',(change?'转折重判「'+change+'」 · ':'')+who+' · '+detail(check)+' · '+cue+(quote?' · 正文摘录「'+quote+'」':''),brief);
     }catch(error){
         done('invalid','性格回执未通过核对 · '+String(error.message??'格式无效').slice(0,90));
     }

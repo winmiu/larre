@@ -7,6 +7,7 @@ import {attachReceipt,currentState,describeTurn} from '../rpg-engine.js';
 import {prepareCampaign,prepareInline,settleInline,narration} from '../rpg-host.js';
 import {judgePrompt,storyPrompt} from '../story-turn.js';
 import {personalityList,rpgTraitView} from '../personality.js';
+import {logSettlement} from '../run-log.js';
 
 const row=(name,value,field='属性')=>({name,value,field});
 const floor=()=>({token:'a123456789abcdef',dice:[1,2,3],events:{items:[]},reactions:{items:[]}});
@@ -280,9 +281,24 @@ test('final chat-completion request includes edits once, with no extra call or m
     assert.equal(ctx.chat[1].mes,'信封摊开了。');
     assert.equal(turn.campaign.rolls[0].total,turn.campaignDice[20][0]+8);
     assert.equal(read(ctx,p,'辨认','技能经验'),1);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼判定已带入.*发往接口.*感知18/);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 1 处/);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/未收到本楼性格字段/);
+    const run=cfg.runLogs[key][0],summary=run.steps.map(step=>step.text).join(' ');
+    assert.equal(run.inputId,undefined);
+    assert.deepEqual(cfg.runInputs[key],{});
+    assert.match(summary,/已核对正文注入 1 份.*未收到本楼性格字段.*本楼结算 · d20=.*难度 /);
+    assert.doesNotMatch(summary,/剧情约束|提示标记|本楼判定已带入|感知|辨认|熟练|人物值优先|正文摘录|<!--LR-/);
+    assert.match(describeTurn(turn.campaign),/感知18/);
+});
+
+test('RPG settlement summary keeps outcomes, partial ledger failures and warnings without expanding every edit',()=>{
+    const roll={name:'隐藏行动详情',applied:'带入的属性',faces:20,dice:[12],total:14,dc:13,success:true};
+    const logs=[],log=(text,level)=>logs.push({text,level});
+    logSettlement(log,{rolls:[roll,roll,roll],changes:[{name:'物品名称'}],notes:['角色 熟练加值 +2','第2条账本变更已跳过 · 缺少值']});
+    assert.match(logs[0].text,/d20=12 → 14 \/ 难度 13 成功.*共 3 项.*账本更新 1 项/);
+    assert.equal(logs[1].level,'notice');assert.match(logs[1].text,/缺少值/);
+    assert.doesNotMatch(JSON.stringify(logs),/带入的属性|物品名称|隐藏行动详情|熟练/);
+    const issue='检定已保留，账本和时间未更新。字段无效';
+    logSettlement(log,{rolls:[roll],changes:[],ledgerIssue:issue,notes:[issue]});
+    assert.equal(logs.length,4);assert.deepEqual(logs[3],{text:issue,level:'notice'});
 });
 
 test('before mounting the drawer, the neutral supply survives a stop without deciding a trait',async()=>{
@@ -305,7 +321,7 @@ test('before mounting the drawer, the neutral supply survives a stop without dec
         assert.equal(turn.rpgTrait.stage,'prepared');
         const steps=cfg.runLogs[key][0].steps.map(s=>s.text);
         assert.ok(steps.some(s=>s.startsWith('资料 · ') && !s.includes('性格检定 · ')));
-        assert.ok(steps.some(s=>s.startsWith('性格 · 仅备骰') && s.includes('d100=')));
+        assert.ok(steps.some(s=>s.includes('已备骰，待正文判断')));
         assert.equal(turn.rpgTrait.result,undefined);
         assert.equal(turn.rpgTraitSkip,undefined);
         const data={prompt:[{role:'system',content:'极度控制欲'},{role:'system',content:ctx.slot},{role:'user',content:request[0].mes}]};
@@ -313,7 +329,10 @@ test('before mounting the drawer, the neutral supply survives a stop without dec
         const out={type:'normal',messages:data.prompt};events.emit('out',out);
         assert.equal(turn.rpgTrait.stage,'sent');
         assert.equal(out.messages.map(m=>m.content).join('').split('控制欲').length,2);
-        assert.match(JSON.stringify(cfg.runLogs[key][0]),/「控制欲」larre 内 0 处，其他部分 1 处/);
+        events.emit('out',out);
+        const log=cfg.runLogs[key][0];
+        assert.equal(log.steps.filter(s=>s.text.includes('已核对正文注入')).length,1);
+        assert.doesNotMatch(JSON.stringify(log),/控制欲|性格词核对|d100=|本楼提示|剧情约束/);
         return turn;
     };
     const floor=await generate(),pool=structuredClone(floor.rpgTrait.pool);
@@ -322,7 +341,7 @@ test('before mounting the drawer, the neutral supply survives a stop without dec
     assert.equal(floor.rpgTrait.stage,'stopped');
     assert.match(rpgTraitView(ctx,'方青').status,/生成已停止/);
     assert.deepEqual((await generate()).rpgTrait.pool,pool);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/由正文同次判断/);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/待正文判断/);
 });
 
 test('RPG continuation retains only verified evidence from the same reply and fills a missing swipe slot',async()=>{

@@ -45,7 +45,7 @@ export function nativeScores(ctx, player, end=ctx.chat.length) {
             }
         }
     }
-    const {data}=snapshotFor(ctx,end);
+    const {data}=snapshotFor(ctx,end,true);
     read(data);read(data?.角色);read(data?.人物);
     return native;
 }

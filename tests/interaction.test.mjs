@@ -148,6 +148,12 @@ test('custom judge handles action only, bad p preserves action and clock, retry 
         const report=reply.extra.larreDiceReports.plus;
         assert.equal(report.counts.used[20],1);
         assert.equal(report.traitOutcome,type==='normal'?'invalid':'checked');
+        const run=cfg.runLogs[key][0];
+        assert.equal(run.inputId,undefined);assert.deepEqual(cfg.runInputs[key],{});
+        const summary=run.steps.map(s=>s.text).join(' ');
+        assert.match(summary,/已核对正文注入 1 份.*本楼结算 · d20=/);
+        assert.doesNotMatch(summary,/错误人物|任溪|谨慎|核对了签名|复核|<!--LR-|【本楼行为】/);
+        assert.match(summary,type==='normal'?/未通过核对/:/性格结算 · d100=.*50%/);
         if(type==='normal')assert.equal(reply.extra.larrePersonality,undefined);
         else {
             assert.equal(reply.extra.larrePersonality.who,'任溪');

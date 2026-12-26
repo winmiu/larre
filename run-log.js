@@ -1,3 +1,27 @@
+// The character sheet and ledger already contain the full breakdown.
+// Keep results and actionable diagnostics here without copying input data.
+export function logSettlement(log,receipt){
+    const notes=Array.isArray(receipt?.notes)?receipt.notes.filter(n=>typeof n==='string'):[];
+    const rolls=Array.isArray(receipt?.rolls)?receipt.rolls:[];
+    const used=rolls.filter(r=>r && !r.skipped && !r.blocked && !r.outOfScope);
+    const results=used.slice(0,2).map(r=>{
+        const dc=r.dc==null?'':' / '+(r.kind==='opposed'?'对手 ':'难度 ')+r.dc;
+        const dice=Array.isArray(r.dice)?r.dice:[];
+        const score=dice.length && r.faces?'d'+r.faces+'='+dice.join(','):'';
+        const total=r.total==null || score && dice.length===1 && dice[0]===r.total?'':(score?' → ':'合计 ')+r.total;
+        return (score+total+dc+' '+(r.detail || (r.success==null?'结果待核对':r.success?'成功':'失败'))).trim();
+    });
+    if(used.length>2)results.push('共 '+used.length+' 项，详见本楼结算');
+    if(!used.length)results.push(notes.some(n=>n.startsWith('免检'))?'行动免检':
+        rolls.some(r=>r?.blocked)?'行动暂缓':Array.isArray(receipt?.rolls)?'未用行动骰':'缺少行动记录');
+    if(!receipt?.ledgerIssue && Array.isArray(receipt?.changes))results.push(receipt.changes.length?'账本更新 '+receipt.changes.length+' 项':'账本无变动');
+    log('本楼结算 · '+results.join(' · '));
+    if(receipt?.ledgerIssue)log(receipt.ledgerIssue,'notice');
+    const warnings=notes.filter(n=>n!==receipt.ledgerIssue &&
+        /暂缓|未完成|已跳过|未匹配|未记入|漏判|未列出|待核|核对不符|所报结果不符|回执缺少|未返回|未成功|未启用的栏目|未知伤情/.test(n));
+    if(warnings.length)log(warnings[0]+(warnings.length>1?' 另有 '+(warnings.length-1)+' 条提示，详见本楼结算。':''),'notice');
+}
+
 export function beginRun(settings, chat, title, changed) {
     if (!settings.runLogs || typeof settings.runLogs !== 'object' || Array.isArray(settings.runLogs)) settings.runLogs = {};
     const logs = settings.runLogs;

@@ -9,7 +9,7 @@ import {describeTurn, settle, stateBefore, playerIndex} from './rpg-engine.js';
 import {stringHash} from './reply-audit.js';
 import {requestJudgeText} from './profile-judge.js';
 import {dossierFor, dossierPrompt, knownScores,playerName} from './rpg-dossier.js';
-import {characterState,statHint} from './character-stats.js';
+import {characterState} from './character-stats.js';
 import {normalizeEffect,elapsedFrom,isCurrent,conditionText} from './condition.js';
 import {promptRow,changedAt} from './ledger-age.js';
 import {playerScene,playerRule,playerTraits,reviewCare} from './rpg-care.js';
@@ -60,7 +60,7 @@ export async function sceneFacts(ctx,type,maxContext,log){
   lore=loreSnippets(eligible.map(e=>e.content),recent);log?.('宿主缺少世界书试扫描，裁判只读取内嵌常驻及简单关键词条目。','notice');
  }
  const fields=Object.entries(f).filter(([k,v])=>v&&['persona','description','personality','scenario'].includes(k)).map(([k,v])=>k+' '+clip(v,k==='description'?440:260));
- return {fields:fields.join('\n'),lore,recent,...cardMeters(ctx,index)};
+ return {fields:fields.join('\n'),lore,recent,...cardMeters(ctx,index,true)};
 }
 function frameFor(ctx,turn,profile) {
     const scope=campaignScope(profile,turn.houseRules), dossier=dossierFor(ctx,profile);
@@ -85,8 +85,6 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
     const facts=await sceneFacts(ctx,type,maxContext,log);
     signal.throwIfAborted();
     const system=campaignInstructions({...frame,turn,facts});
-    const stats=statHint(frame.state,frame.hints.text);
-    if(stats)log?.('裁判请求已带入 · '+stats);
     const data=[facts.fields,facts.lore && '相关设定 '+facts.lore,'最近剧情\n'+facts.recent].filter(Boolean).join('\n');
     const response=await requestJudgeText(ctx,cfg,[{role:'system',content:system},{role:'user',content:data}],signal,Math.min(2800,768+frame.limit*100));
     signal.throwIfAborted();
@@ -145,7 +143,7 @@ export function prepareInline(ctx,turn,profile,random) {
     const {scope,dossier,state,limit,hints,index}=frame;
     const enrollment=dossier?.status==='pending' && scope.allowsField('属性') ? dossier : null;
     const known=enrollment ? knownScores(ctx,enrollment.player,state) : null;
-    const facts=cardMeters(ctx,index);
+    const facts=cardMeters(ctx,index,true);
     const dice={};
     turn.campaignDice??={};
     for(const [sides,count] of Object.entries(diceNeeded(scope,hints,limit))) {

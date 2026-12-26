@@ -1,6 +1,6 @@
 import {collectCast} from './cast.js';
 import {collectRpgEvidence} from './rpg-scene.js';
-import {snapshotFor,canonical} from './scene-data.js';
+import {rpgSnapshot,canonical} from './scene-data.js';
 // The keys and table names are the interchange format used by the reference card.
 export const pages = [
     ['profile','个人档案','id-card'], ['skills','能力技能','bolt'], ['gear','武装装备','shield-halved'],
@@ -57,8 +57,8 @@ const meterTypes = {
 const containers={物品:'inventory',背包:'inventory',物品栏:'inventory',仓储:'warehouse',伤口:'survival',伤势:'survival',
     状态:'survival',关系:'relationships',属性:'protagonist_status',基础属性:'protagonist_status',技能:'skills'};
 const detailKeys=/^(?:名称|姓名|物品名称|数量|总数|件数|剩余|部位|伤型|程度|伤情|严重度|强度|等级|类型|类别|数值|当前值|值|关系|关系值|亲密度|关系类型|称谓|熟练度|剩余时间|持续时间|已处理|已包扎|已上药|是否止血|治疗状态|治疗情况|处理情况|装备状态|状态|好感度|信任度|信任|疼痛|流血|耐久|在场)$/;
-export function nativeMeters(ctx,selected) {
-    const {data}=snapshotFor(ctx);
+export function nativeMeters(ctx,selected,source=rpgSnapshot(ctx)) {
+    const {data}=source;
     const result = new Map();
     let budget=16000;
     function visit(object,path,container=null) {
@@ -73,7 +73,8 @@ export function nativeMeters(ctx,selected) {
                 continue;
             }
             if(container && path.length>container.depth && !detailKeys.test(k))continue;
-            const sheet = container?.id??(Object.hasOwn(meterTypes,k) && meterTypes[k]);
+            const sheet = source.panel && /^(存款|欠款|余额|金币|现金)$/.test(k)?'protagonist_status':
+                container?.id??(Object.hasOwn(meterTypes,k) && meterTypes[k]);
             if (!sheet || (selected && !selected.includes(sheetPage(sheet))) || value == null || value === '' || !['string','boolean','number'].includes(typeof value)) continue;
             const rows = result.get(sheet) ?? [];
             rows.push([path.join(' / '),k,typeof value==='boolean' ? (value?'是':'否') : value]);
