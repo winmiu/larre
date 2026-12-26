@@ -5,7 +5,7 @@ import {personalityRecord,storyQuote} from './personality.js';
 import {visibleBody} from './negotiation.js';
 import {reviewCare} from './rpg-care.js';
 import {floorExpression,settleTrait} from './expression.js';
-import {rpgExpression,settleRpgTrait,traitSources,traitAuditTerms} from './rpg-traits.js';
+import {rpgExpression,withTraitRecord,settleRpgTrait,traitSources,traitAuditTerms} from './rpg-traits.js';
 import {liveTables,watchTables} from './live-tables.js';
 import {rememberCast} from './cast.js';
 import {rememberRpgScene,rpgScene,rpgBoundaryPrompt,concession} from './rpg-scene.js';
@@ -446,6 +446,7 @@ function receiveInline(ctx, msg, id, pending) {
         log('生成期间玩家输入或上文分支已更改，本次结算已跳过。','notice');
         return;
     }
+    settleRpgTrait(ctx,pending,item);
     if (item) {
         pending.report.supply.confirmed=true;
         msg.mes = item.body;
@@ -523,9 +524,15 @@ function receiveVerdict(id, type) {
             if(Array.isArray(msg.swipe_info))msg.swipe_info[i]??={};
         }
     }
-    const settleBehavior=pending.report.mode==='plus'?settleRpgTrait:settleTrait;
-    markTraitStage(pending,foreignRecord?'missing':'received');
-    if (!foreignRecord && settleBehavior(msg,pending)) ctx.updateMessageBlock?.(id,msg);
+    if(pending.report.mode==='plus'){
+        if(foreignRecord || pending.report.text!==stringHash(String(ctx.chat[playerIndex(ctx)]?.mes??'')) ||
+            pending.report.base!==stateBefore(ctx).head){
+            pending.log('回复楼号、玩家输入或分支已改变，不将回执写入本楼。','notice');
+            markTraitStage(pending,'missing');
+            finishPending();clearInjection();renderCampaign?.();
+            return;
+        }
+    }else if(!foreignRecord && settleTrait(msg,pending))ctx.updateMessageBlock?.(id,msg);
     if(!foreignRecord)for(const claim of unverified(pending.boundary,msg.mes))
         pending.log('正文待核 · '+claim.reason+'。保留原文，不据此授予权限或知识。','notice');
     if (pending.inline) { receiveInline(ctx,msg,id,pending); return; }
@@ -534,6 +541,8 @@ function receiveVerdict(id, type) {
         finishPending();
         const token=pending.turn.token;
         const stamp=readRecord(msg.mes,token);
+        pending.body=msg.mes;
+        settleRpgTrait(ctx,pending,stamp);
         let fields={};
         if(stamp && stamp.body.trim()){
             try { fields=timeFields(JSON.parse(stamp.record)); }
@@ -761,18 +770,13 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const index=playerIndex(ctx);
         const facts=cardMeters(ctx,index);
         const bounds=inline?.boundary??boundary??(plus?rpgScene(ctx,index):boundaryFor(ctx,index));
-        const previousTrait=turn.rpgTrait;
-        const hint=plus?rpgExpression(ctx,turn,facts,index,bounds,rand01):floorExpression(ctx,turn,facts,index);
+        const hint=plus?rpgExpression(ctx,turn,facts,index,rand01):floorExpression(ctx,turn,facts,index);
         const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
             facts.source+' · 识别人物 '+facts.actors.size;
         const sources=(plus?'资料 · '+label+' · ':'资料 · ')+sourceInfo+(facts.limited?' · 读取已达上限':'');
         if(plus){
             log(sources);
-            const draws=hint.check?.items?.length || (hint.check?1:0);
-            const locked=previousTrait===turn.rpgTrait || (turn.traitDecision?.result?.check && !hint.focus);
-            const status=!draws?'未掷骰，未加性格提示':locked?'沿用本楼骰点':'已掷骰 '+draws+' 项';
-            log('性格检定 · '+status+' · '+hint.reason);
-            if(hint.line)log('性格提示 · '+hint.line.split('末附<!--LP-')[0]);
+            log('性格 · '+hint.reason);
         }else log(sources+' · 性格 · '+hint.reason);
         const playerScene=inline?.hints?.playerScene??campaign?.playerScene;
         if(plus && playerScene)log('本楼提示 · 玩家取舍依本人设和明示意愿'+(playerScene==='choice'?'':' · 施救条件和实际效果分开判'));
@@ -782,7 +786,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         if(rule)log(plus?'剧情约束（独立于性格检定） · '+rule.replace('【剧情约束】',''):rule);
         const forecast=judged?classicForecast(turn,bounds):null;
         const prompt=[!inline && !campaign && !turn.verdict && rule,principle,
-            hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
+            hint.line && '【本楼行为】'+hint.line,plus?withTraitRecord(basePrompt,turn.token,hint):basePrompt,forecast?.prompt].filter(Boolean).join('\n');
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
         const old=turn.diceReports?.[reportMode];
@@ -795,7 +799,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};
         (turn.diceReports??={})[reportMode]=report;
         finishPending();
-        pendingVerdict = {turn, key, type, log, campaign, inline, report, forecast, boundary:bounds, personality:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
+        pendingVerdict = {turn, key, type, log, campaign, inline, report, forecast, boundary:bounds, facts,
+            personality:plus?null:personalityRecord(ctx,facts,hint), fixed:Boolean(campaign || (!plus && turn.verdict))};
         markTraitStage(pendingVerdict,'prepared');
         if(plus && type==='continue')pendingVerdict.continuation=continuationFor(ctx,report,hint);
         injectedChat = key;
@@ -1453,8 +1458,8 @@ export function onActivate() {
     if (types.GENERATION_ENDED) ctx.eventSource.on(types.GENERATION_ENDED, generationEnded);
     if (types.GENERATION_STOPPED) ctx.eventSource.on(types.GENERATION_STOPPED, () => {
         judgeJob?.abort();
-        pendingVerdict?.log('生成已停止，'+(pendingVerdict?.report?.mode==='plus' && pendingVerdict.turn.rpgTraitSkip?
-            '本楼未掷性格骰，保留其他骰点。':'本楼保留当前骰点。'), 'notice');
+        pendingVerdict?.log('生成已停止，本楼保留当前骰点。'+(pendingVerdict?.report?.mode==='plus' && !pendingVerdict.turn.rpgTrait?.result?
+            '未收到性格回执。':''), 'notice');
         const pending=pendingVerdict,live=context(),player=live?.chat?.at(-1);
         markTraitStage(pending,'stopped');
         if(pending?.report.mode==='plus' && pending.key===chatKey() && player?.is_user &&

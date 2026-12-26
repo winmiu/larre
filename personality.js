@@ -50,7 +50,8 @@ export function selectedRpgReply(msg,player){
         report.text && report.text!==stringHash(text) ||
         report.body && report.body!==stringHash(String(msg.mes??''))))return {mismatch:true};
     const skip=floor?.rpgTraitSkip;
-    if(skip && skip.token===floor.token && skip.signature===stringHash(text.trim()))return {report};
+    if(!Array.isArray(floor?.rpgTrait?.pool) && skip && skip.token===floor.token && skip.signature===stringHash(text.trim()))return {report};
+    if(report?.traitOutcome && report.traitOutcome!=='checked')return {report};
     if(!row)return {report};
     if(!report && floor?.rpgTrait && (floor.rpgTrait.token!==floor.token ||
         floor.rpgTrait.signature!==stringHash(text.trim()) || floor.rpgTrait.result?.who!==row.who))return {mismatch:true};
@@ -61,17 +62,28 @@ export function selectedRpgReply(msg,player){
 
 // A draw belongs to the player turn. A decision and its quote belong solely
 // to the selected response. Never pull a quote or intent from a pending draw.
-function drawItems(check){
+export function drawItems(check){
     if(!check)return [];
     return (Array.isArray(check.items)?check.items:[check]).filter(c=>c?.trait &&
         Number.isInteger(c.roll) && c.roll>=1 && c.roll<=100 &&
         Number.isFinite(c.rate) && c.rate>=0 && c.rate<=100 && c.hit===(c.roll<=c.rate));
 }
 
-// A turn can include system messages and several speakers. Read only the
-// selected replies belonging to this player. A skip is not a historical roll.
-export function rpgTraitView(ctx,who){
-    const chat=ctx.chat??[],i=chat.findLastIndex(m=>m?.is_user);
+const poolPhase={
+    prepared:'已备骰，待正文判断 · 等待发送',
+    sent:'已备骰，待正文判断 · 已发送，等待回复',
+    stopped:'生成已停止，保留备骰',
+    missing:'未收到正文回执，保留备骰'
+};
+function outcomeStatus(outcome,detail){
+    if(outcome==='checked')return;
+    if(typeof detail==='string' && detail.trim())return detail.trim();
+    return {skipped:'本楼无需性格检定，未取用骰子',missing:'未收到性格回执',invalid:'性格回执未通过核对'}[outcome];
+}
+
+// One view for the current player and the timeline. A prepared pool carries
+// no target or results. Only the selected reply can identify a used die.
+function floorView(chat,i,end,who){
     const player=chat[i],floor=player?.extra?.larreDiceFloorV2;
     if(!player)return {};
     const state={player:i+1};
@@ -81,22 +93,28 @@ export function rpgTraitView(ctx,who){
     const skip=fits(floor.rpgTraitSkip)?floor.rpgTraitSkip:null;
     const local=fits(floor.rpgTrait)?floor.rpgTrait:null;
     const decision=local??(fits(floor.traitDecision)?floor.traitDecision:null);
-    if(skip?.reason)return {...state,status:'本楼跳过 · 未掷骰，未注入性格提示 · '+skip.reason};
+    const pooled=Array.isArray(local?.pool);
+    if(!pooled && skip?.reason)return {...state,status:'本楼跳过 · 未掷骰，未注入性格提示 · '+skip.reason};
     const stage=local?.stage;
+    if(pooled && Object.hasOwn(poolPhase,stage))return {...state,status:poolPhase[stage]};
     const progress={prepared:'已准备，等待发送',sent:'已发送，等待回复',stopped:'生成已停止',missing:'未收到本楼回执'}[stage];
-    const target=local?.result?.who;
+    const target=pooled?undefined:local?.result?.who;
     if(target && (!who || who===target))state.focus=local.result.focus;
-    const preview=drawItems(local?.result?.check);
+    const preview=pooled?[]:drawItems(local?.result?.check);
     const run=floor.diceReports?.plus;
     let replied=false,other,skipped,mismatch=false;
     let reported=run && (!run.token || run.token===floor.token) && (!run.text || run.text===stringHash(text));
-    for(let j=chat.length-1;j>i;j--){
+    for(let j=end-1;j>i;j--){
         const reply=chat[j];
         if(!reply || reply.is_system)continue;
         replied=true;
         const entry=selectedRpgReply(reply,player),row=entry.row;
         if(entry.mismatch){mismatch=true;continue;}
         if(entry.report)reported=true;
+        if(pooled && !row?.check && entry.report){
+            const status=outcomeStatus(entry.report.traitOutcome,entry.report.traitStatus);
+            if(status)return {...state,status};
+        }
         if(!row?.check || !(entry.report || row.rpgEvidence || decision?.result?.who===row.who))continue;
         if(target && progress && preview.length && (!who || who===target) && row.who!==target)continue;
         if(row.check.skip){
@@ -114,6 +132,7 @@ export function rpgTraitView(ctx,who){
         state.target=row.who;
         state.draws=drawItems(row.check);
         state.record=row;
+        if(pooled && local.result?.who===row.who)state.focus=local.result.focus;
         state.status=row.quote?'本楼已检定 · 已核对正文摘录':'本楼已掷骰 · 未核对到正文摘录，表现待核对';
         const prior=decision?.result?.who===row.who && decision.result.prior;
         if(prior && j===i+1 && row.intent===prior && row.quote){
@@ -135,9 +154,20 @@ export function rpgTraitView(ctx,who){
         state.status=['本楼预掷',target,message,mismatch && '所选回复与记录不符'].filter(Boolean).join(' · ');
     }
     else if(mismatch)state.status='本楼记录与所选回复不符，暂不展示';
+    else if(pooled){
+        // A missing swipe has no verdict, even if a different swipe on this
+        // player turn produced a valid one.
+        state.status=replied?'所选回复未记录性格判断':
+            outcomeStatus(local.outcome,local.status) || '当前没有对应回复，保留备骰';
+    }
     else if(!replied && decision?.result?.who)state.status='本楼预判对象 · '+decision.result.who+'，等待回复';
     else if(reported || decision)state.status='本楼未记录性格检定';
     return state;
+}
+
+export function rpgTraitView(ctx,who){
+    const chat=ctx.chat??[];
+    return floorView(chat,chat.findLastIndex(m=>m?.is_user),chat.length,who);
 }
 
 // Only the selected swipe before the current player turn can carry a decision.
@@ -216,13 +246,22 @@ export function personalityList(ctx,rpg=false,target){
 // of successful quotes. It stays available even when everybody was skipped.
 export function evaluationHistory(ctx){
     const list=[],chat=ctx.chat??[];
+    let end=chat.length;
     for(let i=chat.length-1;i>=0 && list.length<20;i--){
         const m=chat[i];
         if(!m?.is_user)continue;
+        const next=end;
+        end=i;
         const f=m.extra?.larreDiceFloorV2;
         if(!f?.token || (!f.rpgTrait && !f.rpgTraitSkip))continue;
         const sig=stringHash(String(m.mes??'').trim());
         const valid=r=>r?.token===f.token && r.signature===sig;
+        if(valid(f.rpgTrait) && Array.isArray(f.rpgTrait.pool)){
+            const view=floorView(chat,i,next);
+            const status=[view.target,view.status].filter(Boolean).join(' · ');
+            list.push({floor:i+1,status,...(view.draws?.length?{draws:view.draws}:{})});
+            continue;
+        }
         if(valid(f.rpgTraitSkip)){
             list.push({floor:i+1,status:'未掷骰 · '+f.rpgTraitSkip.reason});
             continue;
@@ -303,7 +342,7 @@ export function bindPersonality(root,context,larre=()=>false){
                 body.append(details);
             }
         }
-        if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
+        if(!person){body.append(el('p',rpg?'本地暂无人物性格资料。主模型会结合本楼剧情判断是否取骰。':'尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
         const {original,current,saved}=person;
         const rows=person.rows;
         const latest=rows.at(-1);
@@ -321,7 +360,7 @@ export function bindPersonality(root,context,larre=()=>false){
         const rates=traitRates(ctx,person.who,person);
         if(rates.length){
             const box=el('article','','lr-trait-card');
-            box.append(el('strong','行为选择概率'),el('small',rpg?'只检定与本次抉择相关的倾向，可能只选一项，日常可跳过。各项独立掷骰，优先用明示概率。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
+            box.append(el('strong','行为选择概率'),el('small',rpg?'主模型写本楼时判断是否检定、检定谁和哪项倾向。按需取骰，未用不消耗。':'有新选择才判。优先读世界书，结合人物经历和情境调整。'));
             for(const rule of rates){
                 const line=el('label','','lr-trait-rate'),input=el('input',''),source=el('small',rule.source);
                 input.type='number';input.min='0';input.max='100';input.step='1';input.inputMode='numeric';input.placeholder='自动';input.value=rule.rate??'';

@@ -281,16 +281,17 @@ test('final chat-completion request includes edits once, with no extra call or m
     assert.equal(turn.campaign.rolls[0].total,turn.campaignDice[20][0]+8);
     assert.equal(read(ctx,p,'辨认','技能经验'),1);
     assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼判定已带入.*发往接口.*感知18/);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 0 处/);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/本楼 larre 提示 1 份 · 性格提示标记 1 处/);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/未收到本楼性格字段/);
 });
 
-test('before mounting the drawer, a missed trait is logged separately from the card and survives stop',async()=>{
+test('before mounting the drawer, the neutral supply survives a stop without deciding a trait',async()=>{
     const key='char:demo.png:demo',p={rpgMode:'plus',rpgJudge:false,events:[],reactions:[]};
     const cfg={chatProfiles:{[key]:p},enabledChats:{[key]:true}},events=new EventEmitter();
     let saved=0;
     const ctx={...scene(),chat:[action('我拒绝方青的安排。')],chatId:'demo',characterId:0,mainApi:'openai',
         characters:[{avatar:'demo.png',name:'港口模拟器',data:{extensions:{world:'test'}}}],
-        loadWorldInfo:async()=>({entries:[{content:'姓名：方青\n性格：极度控制欲0%'}]}),
+        loadWorldInfo:async()=>({entries:[{content:'姓名：方青\n性格：极度控制欲'}]}),
         eventTypes:{GENERATE_AFTER_DATA:'assembled',CHAT_COMPLETION_SETTINGS_READY:'out',GENERATION_STOPPED:'stop'},
         eventSource:events,extensionSettings:{larre_winmiu_v1:cfg},saveChat(){saved++;},
         generateRaw(){assert.fail('extra API');},saveSettingsDebounced(){},setExtensionPrompt(k,v){this.slot=v;}};
@@ -304,7 +305,9 @@ test('before mounting the drawer, a missed trait is logged separately from the c
         assert.equal(turn.rpgTrait.stage,'prepared');
         const steps=cfg.runLogs[key][0].steps.map(s=>s.text);
         assert.ok(steps.some(s=>s.startsWith('资料 · ') && !s.includes('性格检定 · ')));
-        assert.ok(steps.some(s=>s.startsWith('性格检定 · ') && s.includes('d100=')));
+        assert.ok(steps.some(s=>s.startsWith('性格 · 仅备骰') && s.includes('d100=')));
+        assert.equal(turn.rpgTrait.result,undefined);
+        assert.equal(turn.rpgTraitSkip,undefined);
         const data={prompt:[{role:'system',content:'极度控制欲'},{role:'system',content:ctx.slot},{role:'user',content:request[0].mes}]};
         events.emit('assembled',data,false);
         const out={type:'normal',messages:data.prompt};events.emit('out',out);
@@ -313,13 +316,13 @@ test('before mounting the drawer, a missed trait is logged separately from the c
         assert.match(JSON.stringify(cfg.runLogs[key][0]),/「控制欲」larre 内 0 处，其他部分 1 处/);
         return turn;
     };
-    const floor=await generate(),roll=floor.rpgTrait.result.check.roll;
+    const floor=await generate(),pool=structuredClone(floor.rpgTrait.pool);
     events.emit('stop');
     assert.equal(saved,1);
     assert.equal(floor.rpgTrait.stage,'stopped');
     assert.match(rpgTraitView(ctx,'方青').status,/生成已停止/);
-    assert.equal((await generate()).rpgTrait.result.check.roll,roll);
-    assert.match(JSON.stringify(cfg.runLogs[key][0]),/沿用本楼骰点/);
+    assert.deepEqual((await generate()).rpgTrait.pool,pool);
+    assert.match(JSON.stringify(cfg.runLogs[key][0]),/由正文同次判断/);
 });
 
 test('RPG continuation retains only verified evidence from the same reply and fills a missing swipe slot',async()=>{
@@ -335,14 +338,17 @@ test('RPG continuation retains only verified evidence from the same reply and fi
     (await import('../index.js?trait-swipes')).onActivate();
     const prepare=async type=>{
         await globalThis.LarreDiceIndependentInterceptor(structuredClone(ctx.chat),8192,()=>assert.fail('aborted'),type);
-        assert.match(ctx.slot,/<!--LP-/);
+        assert.match(ctx.slot,/"p":\[/);
+        assert.doesNotMatch(ctx.slot,/<!--LP-/);
         return ctx.chat[0].extra.larreDiceFloorV2;
     };
     const turn=await prepare('normal'),token=turn.token;
     const msg={name:'江月',swipe_id:0,swipes:[]};
     ctx.chat.push(msg);
     function receive(type,body,proof=''){
-        msg.mes=body+(proof?'<!--LP-'+token+' '+proof+'-->':'')+'<!--LR-'+token+' {"skip":"闲谈"} -->';
+        const p=proof==='X'?0:proof==='E'?['事毕','结束']:proof?
+            [...(type==='normal'?['江月','寡言',100]:[]),...proof.split('|')]:undefined;
+        msg.mes=body+'<!--LR-'+token+' '+JSON.stringify({skip:'闲谈',p})+' -->';
         msg.swipes[msg.swipe_id]=msg.mes;
         events.emit('received',1,type);events.emit('end');
         return msg.extra.larrePersonality;

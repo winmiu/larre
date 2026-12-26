@@ -20,6 +20,82 @@ function reply(p,who='沈云'){
     return {mes,extra:{larrePersonality,larreDiceReports:{plus}}};
 }
 
+function pool(p){
+    const f=p.extra.larreDiceFloorV2;
+    return f.rpgTrait={signature:stringHash(p.mes.trim()),token:f.token,pool:[28,75],stage:'prepared'};
+}
+
+test('a prepared personality pool has no selected actor or used dice before the same reply arrives',()=>{
+    const p=player(),c=ctx(p),d=pool(p);
+    for(const [stage,status] of [['prepared',/已备骰.*待正文判断/],['sent',/已发送.*等待回复/],
+        ['stopped',/已停止/],['missing',/未收到正文回执/]]){
+        d.stage=stage;
+        const current=rpgTraitView(c,'沈云'),[row]=evaluationHistory(c);
+        assert.match(current.status,status);
+        assert.equal(row.status,current.status);
+        assert.equal(current.target,undefined);
+        assert.equal(current.draws,undefined);
+        assert.equal(row.draws,undefined);
+        assert.doesNotMatch(JSON.stringify(current),/已检定|已掷骰|未掷骰|跳过|沈云|28|75/);
+        assert.equal(personalityList(c,true)[0].rows.length,0);
+    }
+    const a=reply(p);
+    d.stage='received';
+    d.outcome='checked';
+    d.result={who:'沈云',check:a.extra.larrePersonality.check};
+    a.extra.larreDiceReports.plus.traitOutcome='checked';
+    c.chat.push(a);
+    assert.deepEqual(rpgTraitView(c).draws.map(v=>v.roll),[28]);
+    assert.deepEqual(evaluationHistory(c)[0].draws.map(v=>v.roll),[28]);
+    assert.match(rpgTraitView(c).status,/已检定/);
+    assert.equal(rpgTraitView(c).target,'沈云');
+    assert.equal(personalityList(c,true)[0].rows.length,1);
+    assert.match(rpgTraitView(c,'另一人').status,/属于「沈云」/);
+});
+
+test('same-response no-use, missing and invalid verdicts do not consume dice or borrow a prior actor',()=>{
+    const c=ctx();
+    for(const [i,[traitOutcome,traitStatus]] of [['skipped','本楼未取用性格骰'],['missing','没有性格回执'],['invalid','概率超出范围']].entries()){
+        const p=player(i+1),d=pool(p),a=reply(p);
+        Object.assign(d,{stage:'received',outcome:traitOutcome,status:traitStatus});
+        Object.assign(a.extra.larreDiceReports.plus,{traitOutcome,traitStatus,counts:{action:1}});
+        delete a.extra.larrePersonality;
+        c.chat.push(p,a);
+        assert.equal(rpgTraitView(c).status,traitStatus);
+        assert.equal(rpgTraitView(c).draws,undefined);
+        assert.equal(rpgTraitView(c).target,undefined);
+        assert.equal(personalityList(c,true)[0].rows.length,0);
+    }
+    assert.deepEqual(evaluationHistory(c),[
+        {floor:5,status:'概率超出范围'},{floor:3,status:'没有性格回执'},{floor:1,status:'本楼未取用性格骰'}
+    ]);
+    c.chat[2].mes+='变化';
+    assert.deepEqual(evaluationHistory(c).map(r=>r.floor),[5,1]);
+});
+
+test('the selected receipt controls the pooled timeline even after swiping to an empty or mismatched candidate',()=>{
+    const p=player(),d=pool(p),a=reply(p),c=ctx(p,a);
+    Object.assign(d,{stage:'received',outcome:'checked',status:'旧记录',result:{who:'沈云',check:a.extra.larrePersonality.check}});
+    const prior=structuredClone(a.extra);
+    prior.larreDiceReports.plus.traitOutcome='checked';
+    const unused={larreDiceReports:{plus:{...prior.larreDiceReports.plus,traitOutcome:'skipped',traitStatus:'本楼无需取骰'}}};
+    Object.assign(a,{swipes:[a.mes,a.mes,a.mes],swipe_id:1,swipe_info:[{extra:prior},{extra:unused},{}]});
+    assert.equal(rpgTraitView(c).status,'本楼无需取骰');
+    assert.deepEqual(evaluationHistory(c),[{floor:1,status:'本楼无需取骰'}]);
+    assert.equal(personalityList(c,true)[0].rows.length,0);
+    a.swipe_id=2;
+    assert.match(rpgTraitView(c).status,/所选回复未记录/);
+    assert.doesNotMatch(JSON.stringify(evaluationHistory(c)),/旧记录|沈云|谨慎|本楼无需取骰/);
+    a.swipe_id=0;
+    assert.equal(rpgTraitView(c).target,'沈云');
+    assert.equal(evaluationHistory(c)[0].draws[0].roll,28);
+    a.mes+='修改';
+    assert.match(rpgTraitView(c).status,/不符/);
+    assert.equal(evaluationHistory(c)[0].draws,undefined);
+    c.chat.pop();
+    assert.doesNotMatch(rpgTraitView(c).status,/旧记录|已检定/);
+});
+
 test('system messages and other speakers do not split the player turn',()=>{
     const p=player(),a=reply(p),b=reply(p,'徐青');
     const c=ctx(p,{is_system:true,mes:'时间变化'},a,{mes:'另一个人开口。'},b,{is_system:true});
@@ -224,4 +300,9 @@ test('panel follows newest actual actor until manually selected, and separates s
     assert.equal(select.value,'沈云');
     assert.match(text(),/历史最近记录 · #2/);
     assert.doesNotMatch(text(),/d100=|低头思考片刻/);
+    const last=player(5);pool(last);c.chat.push(last);
+    refresh();
+    assert.match(text(),/本楼 #8.*已备骰.*待正文判断/);
+    assert.match(text(),/主模型写本楼时判断/);
+    assert.doesNotMatch(text(),/d100=|已掷骰|已检定/);
 });
