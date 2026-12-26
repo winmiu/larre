@@ -228,7 +228,10 @@ test('a short scene can use a custom condition or direct accusation without a na
     ctx.chat[1]=user('“你少在我面前假惺惺的。”');
     assert.deepEqual(start(ctx,{token},()=>.2).hint.check.items.map(i=>i.trait),['伪善']);
     ctx.chat[1]=user('我自己决定。');
-    assert.equal(start(ctx,{token},()=>.2).hint.check.trait,'控制欲');
+    const openChoice=start(ctx,{token},()=>.2).hint.check;
+    assert.equal(openChoice.items.length,1);
+    assert.ok(['伪善','控制欲'].includes(openChoice.trait));
+    assert.match(openChoice.basis,/互动取样/);
     ctx.chat[0].mes='风声。'+roster;
     ctx.chat[1]=user('钟楼鸣响了。');
     assert.equal(start(ctx,{token},noDraw).hint.line,'');
@@ -263,7 +266,7 @@ test('a changed plan, direct refusal or active dialogue works with different car
 });
 
 test('two distinct cues, one choice, no extra draws on retry or continuation',()=>{
-    const ctx=chat('我当众拒绝江月的安排。',{name:'江月',data:{personality:'控制欲80%、爱面子60%、多疑、从不背叛'}});
+    const ctx=chat('我当众拒绝江月的安排。',{name:'江月',data:{personality:'被拒绝时沉默80%；爱面子60%、多疑、从不背叛'}});
     for(const values of [[.01,.01],[.01,.99],[.99,.01],[.99,.99]]){
         const t={token};let n=0;
         const {hint,pending}=start(ctx,t,()=>values[n++]);
@@ -285,12 +288,12 @@ test('two distinct cues, one choice, no extra draws on retry or continuation',()
 });
 
 test('a different hit cannot bring a missed motive back via the last decision',()=>{
-    const ctx=chat('我拒绝江月的安排。',{name:'江月',data:{personality:'控制欲80%、爱面子60%'}});
+    const ctx=chat('我拒绝江月的安排。',{name:'江月',data:{personality:'被拒绝时沉默80%；爱面子60%'}});
     const prior=receive(start(ctx,{token},()=>0).pending,'江月收走了钥匙。','收走钥匙|江月收走了钥匙');
     ctx.chat.push({mes:'江月收走了钥匙。',extra:{larrePersonality:prior}},user('我接着当众拒绝江月的安排。'));
     const next=values=>start(ctx,{token:'abcd000000000000'},()=>values.shift()).hint;
     const h=next([.99,.01]);
-    assert.match(h.line,/自行选择/);assert.doesNotMatch(h.line,/控制欲/);
+    assert.match(h.line,/本次收住/);assert.doesNotMatch(h.line,/沉默/);
     assert.match(h.line,/体现「爱面子」/);
     assert.doesNotMatch(h.line,/收走钥匙/);
     assert.match(next([.01,.01]).line,/收走钥匙/);
@@ -324,7 +327,7 @@ test('an old skipped floor retries after the cast loads; a miss stays locked and
     assert.equal(hint.check.roll,99);
     assert.match(hint.check.basis,/当面回应/);
     assert.doesNotMatch(hint.line,/控制欲|沉默/);
-    assert.match(hint.line,/自行选择/);
+    assert.match(hint.line,/本次收住/);assert.doesNotMatch(hint.line,/自行选择/);
     assert.ok(traitAuditTerms(ctx,1,hint,cardMeters(ctx,1)).includes('控制欲'));
     assert.equal(t.rpgTraitSkip,undefined);
     assert.deepEqual(start(ctx,structuredClone(t),noDraw).hint,hint);

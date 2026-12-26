@@ -302,6 +302,9 @@ test('before mounting the drawer, a missed trait is logged separately from the c
         await globalThis.LarreDiceIndependentInterceptor(request,8192,()=>assert.fail('aborted'),'normal');
         const turn=ctx.chat[0].extra.larreDiceFloorV2;
         assert.equal(turn.rpgTrait.stage,'prepared');
+        const steps=cfg.runLogs[key][0].steps.map(s=>s.text);
+        assert.ok(steps.some(s=>s.startsWith('资料 · ') && !s.includes('性格检定 · ')));
+        assert.ok(steps.some(s=>s.startsWith('性格检定 · ') && s.includes('d100=')));
         const data={prompt:[{role:'system',content:'极度控制欲'},{role:'system',content:ctx.slot},{role:'user',content:request[0].mes}]};
         events.emit('assembled',data,false);
         const out={type:'normal',messages:data.prompt};events.emit('out',out);

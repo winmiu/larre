@@ -9,14 +9,14 @@ const prior=(trait,name=who)=>({who:name,check:{trait,hit:true},intent:'暂待�
 
 const pick=(book,text,draw=()=>.5)=>decideTrait({},who,{book},token,{text,directChoice:true},[],draw);
 test('select only relevant tendencies, never the entire list by default',()=>{
-    const book='爱面子82%、极度控制欲45%、慷慨85%、好胜、遇雨时会焦躁';
+    const book='爱面子82%、慷慨85%、好胜；被拒绝时沉默45%；遇雨时会焦躁';
     const none=()=>assert.fail('irrelevant trait consumed a die');
     assert.equal(pick(book,'我问她是否喝茶。',none),null);
     assert.equal(pick(book,'我不去打扰她。',none),null);
     assert.equal(pick(book,'我在人前走过长廊。',none),null);
     assert.equal(pick('极度好胜','我问她是否喝茶。',none),null);
-    assert.deepEqual(pick(book,'我拒绝你的安排。').items.map(c=>c.trait),['极度控制欲']);
-    assert.deepEqual(pick(book,'我当众拒绝你的安排。').items.map(c=>c.trait).sort(),['极度控制欲','爱面子'].sort());
+    assert.deepEqual(pick(book,'我拒绝你的安排。').items.map(c=>c.trait),['沉默']);
+    assert.deepEqual(pick(book,'我当众拒绝你的安排。').items.map(c=>c.trait).sort(),['沉默','爱面子'].sort());
     assert.deepEqual(pick(book,'我向她借钱。').items.map(c=>c.trait),['慷慨']);
     assert.equal(pick(book,'我当众拒绝你的安排，还要借钱和打赌。').items.length,2);
     assert.equal(pick('绝不背叛、从不撒谎','我问她是否会背叛。',none),null);

@@ -36,13 +36,13 @@ function* fragments(raw){
     }
 }
 const normalize=s=>s.normalize('NFKC').toLowerCase().trim();
-const root=s=>normalize(s).replace(/^(?:极度|极其|非常|格外|强烈|一贯|总是|始终|经常|通常|偶尔|平时|往往|略有|有点)(?=.{2})/,'');
+const root=s=>normalize(s).replace(/^(?:极度|极端|极其|非常|格外|强烈|一贯|总是|始终|经常|通常|偶尔|平时|往往|略有|有点)(?=.{2})/,'');
 function visibleMatch(text,pattern){
-    const m=pattern.exec(text);
-    if(!m)return '';
-    const before=text.slice(Math.max(0,m.index-14),m.index);
-    if(/(?:并未|并没有|没有|未曾|不会|不曾|从未|并非|不是|没|尚未|假如|如果|假设|not |never |no )(?:(?:遭到|受到|被|在|再|真的|任何|发生|人|又|再度|出现|正在|有)\s*)*$/i.test(before))return '';
-    return m[0];
+    for(const m of text.matchAll(new RegExp(pattern.source,pattern.flags+'g'))){
+        const before=text.slice(Math.max(0,m.index-14),m.index);
+        if(!/(?:并未|并没有|没有|未曾|不会|不曾|从未|并非|不是|没|尚未|未|不|假如|如果|假设|\b(?:not|never|no) )(?:(?:遭到|受到|被|在|再|真的|任何|发生|人|又|再度|出现|正在|有)\s*)*$/i.test(before))return m[0];
+    }
+    return '';
 }
 function matchWord(word,scene){
     if(!word)return '';
@@ -50,13 +50,17 @@ function matchWord(word,scene){
     const pattern=/^[a-z]/i.test(word)?'\\b'+literal+'\\b':literal;
     return visibleMatch(scene,new RegExp(pattern,'iu'));
 }
-function gateMatches(gate,scene){
+function gateMatches(gate,scene,prior=''){
     const key=normalize(gate).replace(intro,'').trim()
         .replace(/^(?:在|被人|被|遇到|亲眼看到|看到|看见|受到|遭遇|遭到)/,'')
         .replace(/(?:的时候|时|之际|之后|才会|才肯|才|便会|就会|则|却会|:)$/,'').trim();
     if(!key)return '';
     // "孩子在睡觉" must not meet "孩子受伤时".
-    return matchWord(key,scene) || matchWord(key,scene.replace(/(?:正在|了|的)(?=[\p{Script=Han}])/gu,''));
+    // An explicit denial this turn supersedes any earlier occurrence.
+    const plain=scene.replace(/(?:正在|了|的)(?=[\p{Script=Han}])/gu,'');
+    if(scene.includes(key) || plain.includes(key))return matchWord(key,scene) || matchWord(key,plain);
+    if(prior && plain.replace(/并没有|并未|没有|未曾|不会|不曾|从未|并非|不是|尚未|没|未|不/g,'').includes(key))return '';
+    return prior && (matchWord(key,prior) || matchWord(key,prior.replace(/(?:正在|了|的)(?=[\p{Script=Han}])/gu,'')));
 }
 
 // An explicit condition supplied by a card can itself link a new event to
@@ -75,7 +79,6 @@ export function explicitSituation(person,text){
 // Only link situations to the character's own words, without introducing
 // new traits, actions, or fixed probabilities from a situation.
 const links=[
-    [/控制欲|掌控欲|支配欲|独断|专断|喜欢掌控|占有欲/,/拒绝.{0,8}(?:安排|命令|要求)|不去|别替我|我自己(?:决定|选|做主)|放开我|不许管|不听.{0,4}(?:话|安排)|别管我|挣脱|擅自离开|不愿.{0,4}服从|干涉|强迫|被关|把我关|限制.{0,4}自由|还我自由|违抗|支配|掌控/],
     [/伪善|虚伪|表里不一|装好人|道貌岸然|爱面子|顾惜名声|在意名声/,/当众|众目睽睽|在人前|在.{1,8}面前|揭穿|拆穿|丢脸|名声|颜面|装好人|伪装/],
     [/好胜|不服输|争强/,/比赛|比试|比一场|认输|输赢|挑战|打赌|决胜/],
     [/守信|重诺|重承诺|信守/,/毁约|食言|约定|承诺|兑现|答应过|失约/],
@@ -95,9 +98,7 @@ function signal(trait,scene,topic){
     if(link && !/^(?:无|没|不|缺乏|并非|没有)/.test(key)){
         const word=visibleMatch(scene,link[1]);
         if(word){
-            // A trip not taken or an audience in the background is not, by
-            // itself, evidence of a choice about authority or appearances.
-            if(word==='不去' && !/(?:^|[“「『"：:])(?:我)?不去(?=$|[，。！？!,”」』"])/.test(scene))return null;
+            // An audience in the background alone is not a choice.
             if(/^(?:当众|众目睽睽|在人前|在.{1,8}面前)$/.test(word) &&
                 !/拒绝|挣脱|反对|质疑|反驳|问|说|答|嘲|责|争|挑战|拆穿|揭穿|求|丢脸|羞|批评|谈判|交涉|质问|承诺|道歉|指认|讥讽|自作主张|自己决定/.test(scene))return null;
             return {key:word,weight:12,reason:'互动线索'};
@@ -129,7 +130,7 @@ function overlap(value,scene){
     return false;
 }
 function emphasis(text){
-    if(/极度|极强|极其|非常|格外|强烈|从不|一贯|总是|必定|始终|永远|\b(?:always|extremely|deeply|never|fiercely|intensely)\b/i.test(text))return 20;
+    if(/极度|极端|极强|极其|非常|格外|强烈|从不|一贯|总是|必定|始终|永远|\b(?:always|extremely|deeply|never|fiercely|intensely)\b/i.test(text))return 20;
     if(/偶尔|罕见|很少|难得|略有|不太|有点|稍微|\b(?:rarely|occasionally|slightly|seldom)\b/i.test(text))return -18;
     if(/经常|往往|通常|习惯|倾向|\b(?:often|usually|tends|habitually)\b/i.test(text))return 9;
     return 0;
@@ -144,17 +145,20 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
     const scene=clean(selection?selection.text:sceneText);
     const prior=clean(selection?.related);
     const recent=history.filter(r=>r?.who===who && r.check && !r.check.skip).slice(0,5);
-    const choices=new Map(),written=new Map();
+    const choices=new Map(),written=new Map(),restricted=new Set();
     let common;
     for(const [origin,text] of [['世界书',person.book],['当前状态',person.current],['原卡',person.original]]){
         if(typeof text!=='string'||!text.trim())continue;
         const explicit=text.normalize('NFKC').match(/^性格阈值(\d{1,3}(?:\.\d+)?)%\|/);
         if(explicit && Number(explicit[1])<=100)common??={rate:Number(explicit[1]),origin};
         let order=0;
+        const gated=new Set();
         for(const {trait,gate,rate} of fragments(text)){
             const primary=order++===0?5:0;
             const key=root(trait);
-            const trigger=gate && (gateMatches(gate,scene)||gateMatches(gate,prior));
+            if(restricted.has(key))continue;
+            if(gate)gated.add(key);
+            const trigger=gate && gateMatches(gate,scene,prior);
             if(gate && !trigger)continue;
             const existing=written.get(key);
             if(rate!==null && (!existing || (gate && existing.origin===origin && !existing.gate)))
@@ -167,13 +171,16 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
             },0);
             // An indirect link can select a trait without boosting its probability.
             const relevance=proof?(proof.weight<=12?0:proof.weight):(overlap(trait,scene)?8:0);
-            const score=primary+tone/2+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
+            const score=primary+(origin==='世界书'?3:origin==='当前状态'?2:0)-Math.min(repeat,4);
             const option={trait,key,origin,proof,score,tone,relevance,primary,repeat};
             const old=choices.get(key);
             if(!old || (proof?.weight??0)>(old.proof?.weight??0))choices.set(key,option);
         }
+        // A summary in another source must not unlock a conditional trait.
+        // Any default and conditional variants in this source were resolved together.
+        for(const key of gated)restricted.add(key);
     }
-    const ranked=[...choices.values()].sort((a,b)=>(b.proof?.weight??0)-(a.proof?.weight??0)||b.score-a.score||b.tone-a.tone);
+    const ranked=[...choices.values()].sort((a,b)=>(b.proof?.weight??0)-(a.proof?.weight??0)||b.score-a.score);
     const chosen=[];
     for(const row of ranked){
         if(!row.proof)continue;
@@ -197,10 +204,10 @@ export function decideTrait(ctx,who,person,token,sceneText,history=[],random=Mat
     // words not in our small set of links. Sample ONE eligible facet.
     // Intensity affects only the later probability, never this selection.
     if(!chosen.length && selection?.interaction && !selection.repeated){
-        const use=selection.recent??[];
-        const pool=ranked.filter(r=>r.trait.length<=24 && !/[。；<>|]|(?:必须|绝对|禁止|不得|不能|永远|只会|从来不)/.test(r.trait));
+        const use=selection.recent??recent.map(r=>r.check.items??[r.check]);
+        const pool=ranked.filter(r=>!/[。；<>|]|(?:必须|绝对|禁止|不得|不能|永远|只会|从来不)/.test(r.trait));
         const rank=r=>{
-            const count=use.reduce((sum,items,i)=>sum+(items.some(item=>item.trait && root(item.trait)===r.key)?4-i:0),0);
+            const count=use.reduce((sum,items,i)=>sum+(items.some(item=>item.trait && root(item.trait)===r.key)?Math.max(1,use.length-i):0),0);
             const tie=parseInt(stringHash(JSON.stringify([who,scene,r.key])),36)/4294967296;
             return (r.relevance?8:0)-count+tie;
         };

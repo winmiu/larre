@@ -78,7 +78,7 @@ export const limits='守各自底线；附加条件、第三方授权均不随�
 export function rpgBoundaryPrompt(scene){
     if(!scene)return '';
     const pair=scene.cases.find(p=>p.negotiation);
-    const note=scene.principle?'【原设】'+scene.principle:'';
+    const note=scene.principle?'【剧情约束】'+scene.principle:'';
     if(!pair)return [note,boundaryPrompt(scene)].filter(Boolean).join('\n');
     const rest=boundaryPrompt({...scene,cases:scene.cases.filter(p=>p!==pair)});
     return [note,rest,'【谈判】'+pair.actor+'对'+pair.other+(pair.pending?'，实际交涉才判':'')+

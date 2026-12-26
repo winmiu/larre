@@ -2,6 +2,7 @@ import {traitRates,setRate,checkText} from './trait-check.js';
 import {castFor,isScenario,localNames} from './cast.js';
 import {cardMeters,mainName,named} from './scene-data.js';
 import {stringHash} from './reply-audit.js';
+import {visibleBody} from './negotiation.js';
 
 function clean(value){
     if(Array.isArray(value))value=value.filter(v=>typeof v==='string').slice(0,12).join('、');
@@ -84,6 +85,7 @@ export function rpgTraitView(ctx,who){
     const stage=local?.stage;
     const progress={prepared:'已准备，等待发送',sent:'已发送，等待回复',stopped:'生成已停止',missing:'未收到本楼回执'}[stage];
     const target=local?.result?.who;
+    if(target && (!who || who===target))state.focus=local.result.focus;
     const preview=drawItems(local?.result?.check);
     const run=floor.diceReports?.plus;
     let replied=false,other,skipped,mismatch=false;
@@ -101,8 +103,8 @@ export function rpgTraitView(ctx,who){
             if(!who || row.who===who){
                 const items=drawItems(row.check);
                 const draws=items.length || row.who!==target?items:preview;
-                return {...state,target:row.who,draws,status:'本楼跳过 · '+(row.cue||'无需性格检定')+
-                    (draws.length?'。已预掷，未计入检定':'')};
+                return {...state,target:row.who,draws,status:'本楼跳过正文应用 · '+(row.cue||'无需性格检定')+
+                    (draws.length?'。已预掷，保留骰点':'')};
             }
             skipped??=row.cue||'无需性格检定';
             continue;
@@ -184,7 +186,7 @@ export function personalityList(ctx,rpg=false,target){
     const scenario=isScenario(main);
     if(main && !scenario)get(main);
     if(rpg && named(target) && !(scenario && target===main))get(target);
-    const recent=(ctx.chat??[]).slice(-24).filter(m=>!m.is_system).map(m=>m.mes??'').join('\n');
+    const recent=(ctx.chat??[]).slice(-24).filter(m=>!m.is_system).map(m=>rpg && !m.is_user?visibleBody(m.mes):m.mes??'').join('\n');
     for(const [who,entry] of castFor(ctx)){
         if(named(who) && (who===main || who===target || facts.actors.get(who)?.present===true ||
             [who,...entry.aliases,...(rpg?localNames(entry):[])].some(name=>recent.includes(name))))get(who).book=entry.traits;
@@ -200,10 +202,44 @@ export function personalityList(ctx,rpg=false,target){
         if(!record || (scenario && record.who===main))continue;
         const person=get(record.who);
         if(record.traits)person.saved=record.traits;
-        if(rpg && (!record.check || record.check.skip))continue;
+        if(rpg && (!record.check || record.check.skip)){
+            if(record.check?.skip && record.rpgEvidence && drawItems(record.check).length)
+                (person.unused??=[]).push({floor:i+1,check:record.check,cue:record.cue});
+            continue;
+        }
         person.rows.push({...record,quote:rpg?record.quote:storyQuote(msg.mes,record.quote),floor:i+1});
     }
     return [...people.values()];
+}
+
+// This timeline comes from each player's own signed floor, not the list
+// of successful quotes. It stays available even when everybody was skipped.
+export function evaluationHistory(ctx){
+    const list=[],chat=ctx.chat??[];
+    for(let i=chat.length-1;i>=0 && list.length<20;i--){
+        const m=chat[i];
+        if(!m?.is_user)continue;
+        const f=m.extra?.larreDiceFloorV2;
+        if(!f?.token || (!f.rpgTrait && !f.rpgTraitSkip))continue;
+        const sig=stringHash(String(m.mes??'').trim());
+        const valid=r=>r?.token===f.token && r.signature===sig;
+        if(valid(f.rpgTraitSkip)){
+            list.push({floor:i+1,status:'未掷骰 · '+f.rpgTraitSkip.reason});
+            continue;
+        }
+        if(!valid(f.rpgTrait))continue;
+        const r=f.rpgTrait.result,draws=drawItems(r?.check);
+        if(!draws.length)continue;
+        const phase={prepared:'等待发送',sent:'等待回复',stopped:'生成已停止',missing:'未收到回执'}[f.rpgTrait.stage];
+        let status=phase || '已掷骰';
+        if(!phase)for(let j=i+1;j<chat.length && !chat[j]?.is_user;j++){
+            const row=selectedRpgReply(chat[j],m).row;
+            if(!row?.check || row.who!==r.who)continue;
+            status=row.check.skip?'已掷骰，未采用':row.quote?'已核对摘录':'已掷骰，表现待确认';
+        }
+        list.push({floor:i+1,status:r.who+' · '+status,draws});
+    }
+    return list;
 }
 
 export function bindPersonality(root,context,larre=()=>false){
@@ -220,7 +256,7 @@ export function bindPersonality(root,context,larre=()=>false){
     const currentTurn=el('div','','lr-trait-current');
     currentTurn.setAttribute('role','status');
     head.append(select,count);panel.append(head,currentTurn,body);
-    let people=[],chatKey,deferred=false,manual='';
+    let people=[],chatKey,deferred=false,manual='',manualPlayer;
     function rollLines(items){
         const list=el('div','','lr-trait-results');
         for(const c of items){
@@ -238,6 +274,7 @@ export function bindPersonality(root,context,larre=()=>false){
         currentTurn.hidden=!view.player;
         if(!view.player)return;
         currentTurn.append(el('b','本楼 #'+view.player),el('span',(view.status||'本楼未记录性格检定').replace(/^本楼/,'')));
+        if(view.focus)currentTurn.append(el('small',view.focus,'lr-help'));
         if(view.draws?.length)currentTurn.append(rollLines(view.draws));
         const row=view.record;
         if(!row)return;
@@ -250,11 +287,28 @@ export function bindPersonality(root,context,larre=()=>false){
         const person=people.find(p=>p.who===select.value);
         const ctx=context(),rpg=larre(),view=rpg?rpgTraitView(ctx,person?.who):{};
         showTurn(view);
+        if(rpg){
+            const recent=evaluationHistory(ctx);
+            if(recent.length){
+                const details=el('details','','lr-trait-history');
+                details.append(el('summary','逐楼评估 · 最近 '+recent.length+' 楼（全部人物）'));
+                details.addEventListener('toggle',()=>{
+                    for(const row of recent){
+                        const item=el('div','','lr-trait-item');
+                        item.append(el('small','#'+row.floor+' · '+row.status));
+                        if(row.draws)item.append(rollLines(row.draws));
+                        details.append(item);
+                    }
+                },{once:true});
+                body.append(details);
+            }
+        }
         if(!person){body.append(el('p','尚未找到已出场人物的性格资料。可刷新资料重新读取世界书。','lr-help'));count.textContent='';return;}
         const {original,current,saved}=person;
         const rows=person.rows;
         const latest=rows.at(-1);
-        count.textContent=rows.length+(rpg?' 次检定':' 楼记录');
+        const unused=rpg?person.unused??[]:[];
+        count.textContent=(rpg?'历史 ':'')+rows.length+(rpg?' 次检定':' 楼记录')+(unused.length?' · '+unused.length+' 次未采用':'');
         function block(title,value){
             const card=el('article','','lr-trait-card');
             card.append(el('strong',title),typeof value==='string'?el('div',value):value);body.append(card);
@@ -286,14 +340,26 @@ export function bindPersonality(root,context,larre=()=>false){
             }
             box.append(el('small',rpg?'手填后，本局该人物入选的各项统一用此阈值。清空恢复自动，新楼或手动重掷时生效。':'手填覆盖本局，清空恢复自动。改动从新楼或手动重掷开始。'));
             body.append(box);
-        }else if(original || current || person.book)body.append(el('small','未读取到主要性格，沿用原设。','lr-help'));
+        }else if(original || current || person.book)body.append(el('small',rpg?'未解析到可设置概率的性格项。':'未读取到主要性格，沿用原设。','lr-help'));
         const player=ctx.chat?.findLast(m=>m.is_user);
         const floor=player?.extra?.larreDiceFloorV2;
         const decision=rpg?null:floor?.traitDecision;
         const status=decision?.status || (decision?.result?.options?'等待正文确认互动对象':'');
         if(status)body.append(el('p','本楼 · '+status,'lr-help'));
+        if(unused.length){
+            const details=el('details','','lr-trait-history');
+            details.append(el('summary','已掷骰但未采用 · '+unused.length));
+            details.addEventListener('toggle',()=>{
+                for(const r of unused.slice().reverse()){
+                    const item=el('div','','lr-trait-item');
+                    item.append(el('small','#'+r.floor+' · '+r.cue),rollLines(drawItems(r.check)));
+                    details.append(item);
+                }
+            },{once:true});
+            body.append(details);
+        }
         if(!latest){
-            body.append(el('p',rpg?'暂无该人物的历史检定记录。':'尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
+            if(!unused.length && !view.draws?.length)body.append(el('p',rpg?'暂无该人物的历史检定记录。':'尚无该人物的检定记录。状态栏列名不代表实际参与互动。','lr-help'));
             return;
         }
         const label=r=>{
@@ -339,7 +405,10 @@ export function bindPersonality(root,context,larre=()=>false){
         body.append(el('small','延续未完的决定，遇到新变故再判，不修改角色卡。','lr-help'));
     }
     select.addEventListener('change',()=>{
-        if(larre())manual=select.value;
+        if(larre()){
+            manual=select.value;
+            manualPlayer=context().chat?.findLast(m=>m?.is_user);
+        }
         draw();
     });
     function refresh(){
@@ -352,9 +421,9 @@ export function bindPersonality(root,context,larre=()=>false){
         }
         deferred=false;
         const rpg=larre();
-        if(key!==chatKey)manual='';
         const previous=key===chatKey?select.value:'';
         const target=rpg?rpgTraitView(ctx).target:undefined;
+        if(key!==chatKey || (target && ctx.chat?.findLast(m=>m?.is_user)!==manualPlayer))manual='';
         chatKey=key;people=personalityList(ctx,rpg,target);
         select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));
         head.hidden=!people.length;

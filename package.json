@@ -1,9 +1,9 @@
 {
   "name": "larre-sillytavern",
-  "version": "0.4.17",
+  "version": "0.4.18",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs tests/scene.test.mjs tests/boundary-facts.test.mjs tests/boundary-integration.test.mjs tests/boundary.test.mjs tests/negotiation.test.mjs tests/negotiation-classic.test.mjs tests/trait-order.test.mjs tests/trait-evidence.test.mjs tests/trait-view.test.mjs tests/sheet-refresh.test.mjs tests/terminal-refresh.test.mjs tests/live-tables.test.mjs tests/ledger-op.test.mjs tests/principles.test.mjs tests/leverage.test.mjs tests/rpg-bargain.test.mjs"
+    "test": "node --test tests/input.test.mjs tests/rules.test.mjs tests/campaign.test.mjs tests/dossier.test.mjs tests/compact.test.mjs tests/stats.test.mjs tests/release.test.mjs tests/condition.test.mjs tests/scene.test.mjs tests/boundary-facts.test.mjs tests/boundary-integration.test.mjs tests/boundary.test.mjs tests/negotiation.test.mjs tests/negotiation-classic.test.mjs tests/trait-order.test.mjs tests/trait-evidence.test.mjs tests/trait-view.test.mjs tests/cast-read.test.mjs tests/interaction.test.mjs tests/facet-selection.test.mjs tests/sheet-refresh.test.mjs tests/terminal-refresh.test.mjs tests/live-tables.test.mjs tests/ledger-op.test.mjs tests/principles.test.mjs tests/leverage.test.mjs tests/rpg-bargain.test.mjs"
   }
 }

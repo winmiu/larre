@@ -4,6 +4,7 @@ import {castFor,isScenario,localNames,acuRoster} from './cast.js';
 import {mainName,named} from './scene-data.js';
 import {stringHash} from './reply-audit.js';
 import {checkText} from './trait-check.js';
+import {exchangeFor,lastAddress} from './rpg-interaction.js';
 import {visibleBody} from './negotiation.js';
 
 function historyFor(ctx,index,who){
@@ -15,7 +16,7 @@ function historyFor(ctx,index,who){
         let owner=i-1;
         while(owner>=0 && !ctx.chat[owner]?.is_user)owner--;
         const {row}=selectedRpgReply(m,ctx.chat[owner]);
-        if(row?.who===who && row.check?.trait && recent.length<4){
+        if(row?.who===who && row.check?.trait && !row.check.skip && !row.check.missing && recent.length<4){
             recent.push(row.check.items??[row.check]);
             if(first)previousInput=String(ctx.chat[owner]?.mes??'');
         }
@@ -42,7 +43,9 @@ function safeIntent(s){
 function roster(msg){
     const panel=String(msg?.mes??'').match(/<status_panel\b[^>]*>([\s\S]*?)<\/status_panel>/i)?.[1];
     const list=panel?.split(/(?:当前|本场)(?:交互|互动|在场)(?:NPC|人物|角色)列表[^\n]*/i)?.[1];
-    return new Set([...list?.matchAll(/^\s*\[([^|\]\r\n]{1,32})\|/gm)??[]].map(m=>m[1].trim()));
+    return new Set([...list?.matchAll(/^\s*\[([^|\]\r\n]{1,32})\|([^\]\r\n]*)/gm)??[]]
+        .filter(m=>!/(?:^|\|)\s*(?:在场(?:状态)?[：:]\s*)?(?:离场|不在场|已离开)(?:\||$)/.test(m[2]))
+        .map(m=>m[1].trim()));
 }
 
 // Very short updates often omit the other party. Only connect a changed
@@ -97,14 +100,6 @@ function priorAssignment(body,changes,declined,aliases){
     }
     return '';
 }
-// Check the structure of the exchange separately from the character's
-// vocabulary. A status list or a name in the background isn't a question.
-function askedPlayer(tail,aliases){
-    const last=tail.split(/\n+/).filter(s=>s.trim()).at(-1)?.trim()??'';
-    const source=aliases.find(n=>last.startsWith(n));
-    return !!source && /(?:问|递给|交给|伸向|等着|等待|请求|示意)(?:了|着)?你|[“「『"][^”」』"]{0,36}你[^”」』"]{0,20}[？?]/.test(last) &&
-        !/转述|听说|回忆|想起|自言自语|假如/.test(last);
-}
 function responseKind(text,aliases,offered){
     if(!text || /^(?:[(（]|OOC)|换个话题|路过|经过.{0,8}(?:门口|房间)|独自|自言自语|假如|假设|如果|转场/.test(text))return '';
     const line=text.replace(/[“「『"”」』：:]/g,'').replace(/[。！!，, ]+$/,'');
@@ -112,10 +107,10 @@ function responseKind(text,aliases,offered){
        /(?:是否|要不要|要|想不想)(?:喝茶|喝水|吃饭|吃早餐)[？?。]*$/.test(line))return '';
     const address=aliases.reduce((s,n)=>s.replaceAll(n,'你'),line);
     if(/(?:问|追问|请教|反问|质问|询问|问道)(?:了|过)?(?:你|您|他|她)|(?:你|您).{0,16}(?:愿意|能否|为什么|怎么办|怎么想|同意|要不要|行吗|吗[？?]?$)/.test(address))return '当面问答';
-    if(/(?:看着|望着|盯着|朝着|对着|面向|面对|转向|看向|走向|向|对|拉住|推开|抱住|躲开|避开|递给|交给|推回给|拦住)(?:了)?(?:你|您|他|她)(?!们|的)(?:[，,：: ]*.+|$)/.test(address) &&
+    if(/(?:看着|望着|盯着|朝着|对着|面向|面对|转向|看向|走向|向|对|拉住|推开|抱住|躲开|避开|递给|交给|推回给|拦住|看了看|望了望|看了|揽住|松开|回应)(?:了)?(?:你|您|他|她)(?!们|的)(?:[，,：: ]*.+|$)/.test(address) &&
        !/(?:打招呼|道早安|问好|道晚安|道谢|说谢谢|说放心|说没事|点头示意|说吃完了)$/.test(address))return '当面回应';
     if(/(?:请求|恳求|求助|提出条件|质问|质疑|抗议|求饶|争辩|交涉|求情|拒绝|答应了|不同意|不答应|回绝|反驳|向你道歉)/.test(address))return '明确表态';
-    if(offered && /^(?:我|[“「『"])/.test(text) && !/(?:想了想|看了看|吃完|喝完|睡下|发呆|没有回答|没说话)/.test(text))return '回应上楼';
+    if(offered && /^(?:我)?(?:[轻缓慢微着地点]+)?(?:摇了?摇?头|点了?点?头|摆了?摆?手|颔首|应下|同意|不行|不去|不愿意|回应|作答|答道|接受|回答|接过|推回)/.test(line))return '回应上楼';
     return '';
 }
 export function traitSources(ctx,index){
@@ -128,69 +123,89 @@ export function traitSources(ctx,index){
 function focusFor(ctx,index,facts,scene,text){
     const cardName=mainName(ctx),main=isScenario(cardName)?'':cardName;
     const cast=castFor(ctx),prev=ctx.chat.slice(0,index).findLast(m=>!m.is_system && !m.is_user);
-    const body=visibleBody(prev?.mes),tail=body.slice(-440),listed=roster(prev),acu=acuRoster(cast);
-    const reply=/[你您]|(?:向|对|望着|看着|问|求|拒绝了?|看了|推开|避开|拦住)[他她](?!们)|^[“「『]?[他她](?!们)|摇摇?头|点点?头|拒绝|答应|挣脱|回应|反问|质问|追问|抗议|求情|请求|恳求|求饶|提出条件|谈判|交涉|不同意|不答应|不愿意|能否|可不可以|能不能|[“「『"](?:不去|不要|不行|不许|别|请|放开|让开|住手|够了)/.test(text);
-    const target=text.match(/(?:我)?(?:问|向|对|看着|望着)([\p{L}]{2,12}?)(?:[，,：:“「]|说|问道)/u)?.[1]
-        ??text.match(/([\p{L}]{1,4}(?:医生|先生|小姐|老师|店员|警官|老板|大夫|队长))(?:来|到|在|[，,：:])/u)?.[1];
-    const continuation=/继续|接着|刚才|此事|这件事|怎么办|刚刚|上一个|先前|还是|再问|追问|接下来|方才/.test(text) && !/转场|换个话题|另一个|次日|翌日|[天年月]后/.test(text);
+    const body=visibleBody(prev?.mes),tail=body.slice(-600),listed=roster(prev),acu=acuRoster(cast);
+    const speech=exchangeFor(text);
     const pair=scene?.cases?.find(c=>c.kind==='opposed');
+    if(!pair && speech.silent)return {skip:'独白、场外说明或假设，没有公开互动'};
+    if(!pair && speech.ordinary)return {skip:'普通寒暄或日常应答'};
+    const continuation=/继续|接着|刚才|此事|这件事|怎么办|刚刚|上一个|先前|还是|再问|追问|接下来|方才/.test(text) && !/转场|换个话题|另一个|次日|翌日|[天年月]后/.test(text);
     const answer=text.replace(/^(?:我)?(?:说道|回答|回绝|抗议|喊道|说)[，,：:\s]*/,'').replace(/^(?:我)?[“「『"]|[。！!，,」”』"]+$/g,'');
     const declined=/^(?:我)?(?:[轻微缓慢着地声]+)?(?:摇了?摇?头|拒绝了?|不同意|没答应|没有答应|不答应|不肯|不行|不要|不去|不愿意)$/.test(answer);
-    const changes=changedSubjects(text);
-    const implicit=!pair && !ctx.groupId && (declined || changes.length);
-    const voiced=!ctx.groupId && /^(?:我)?(?:.{0,12}(?:说道|开口|回答|回绝|质疑|反驳|质问|反问|抗议|提议|喊道|追问|说)[，,：:\s]*)?[「“『"]/.test(text) && !/心想|暗想|自言自语|想起/.test(text);
-    const candidates=[];
+    const changes=changedSubjects(text),implicit=!pair && !ctx.groupId && (declined || changes.length);
+    // Form the roster independently of the player's wording. An on-screen
+    // name or an ACU row is presence evidence, never a personality source.
+    const people=[],names=new Set(listed);
+    for(const [name,present] of acu??[])if(present)names.add(name);
     for(const who of new Set([...cast.keys(),...facts.actors.keys(),main])){
+        if(!named(who) || who===ctx.name1 || scene?.players?.has(who))continue;
         const actor=facts.actors.get(who),entry=cast.get(who);
-        if(!named(who)||actor?.present===false || scene?.players?.has(who))continue;
-        const aliases=[who,...(entry?.aliases??[]),...(actor?.aliases??[]),...localNames(entry)].filter(Boolean);
-        const has=s=>aliases.some(n=>s.includes(n));
-        const namedNow=has(text);
-        if(!entry && who!==main){
-            if(!namedNow || actor?.present!==true)continue;
-            const mentions=ctx.chat.slice(Math.max(0,index-40),index+1).filter(m=>m?.is_user && has(String(m.mes??'')));
-            if(mentions.length<3)continue;
-        }
-        const lead=aliases.includes(pair?.actor),other=aliases.includes(pair?.other);
-        const recent=has(tail) || actor?.present===true || who===main && prev?.name===main;
-        const direct=aliases.some(n=>text.includes('问'+n)||text.includes('对'+n)||text.includes('向'+n));
-        const addressMain=who===main && !ctx.groupId && /^(?:[“「『]?你|我问你|我对你)/.test(text);
+        const aliases=[...new Set([who,...(entry?.aliases??[]),...(actor?.aliases??[]),...localNames(entry)].filter(Boolean))];
+        for(const name of aliases)names.add(name);
+        const has=s=>aliases.some(n=>s.includes(n) || /[A-Za-z]/.test(n) && s.toLowerCase().includes(n.toLowerCase()));
         const onList=aliases.some(n=>listed.has(n));
         const here=actor?.present??(listed.size?onList:aliases.map(n=>acu?.get(n)).find(v=>v!=null));
-        const engaged=here!==false && (recent || (here && has(body)));
-        const elsewhere=target && !/^(他|她|你|您|对方)/.test(target) && !has(target);
-        const assigned=implicit && !elsewhere && engaged && priorAssignment(body,changes,declined,aliases);
-        const offered=!ctx.groupId && !elsewhere && engaged && askedPlayer(tail,aliases);
-        const interaction=assigned || ((!elsewhere && (!declined || offered || namedNow) && (engaged || namedNow || addressMain || direct))?responseKind(text,aliases,offered):'');
-        const situation=!ctx.groupId && here && has(tail) && !elsewhere &&
-            !/^(?:[（(]|他|她|对方)|转场|假如|如果|假设/.test(text) &&
-            explicitSituation({...traitsFor(ctx,facts,who),book:entry?.traits},text);
-        const exchange=interaction || situation || (voiced || /^(?:这次)?我自己(?:决定|选|做主)[。！!]*$/.test(text)) && here && has(tail);
-        if(!direct && !lead && !other && !namedNow && !addressMain && !(engaged && (reply||continuation||assigned||exchange)))continue;
-        const prior=historyFor(ctx,index,who);
-        if(!continuation)prior.intent='';
-        const rank=direct?7:lead?6:other?5:namedNow?3:(addressMain && recent || assigned || offered && interaction)?2:
-            !ctx.groupId && !elsewhere && engaged && (reply || prior.intent || exchange)?1:0;
-        if(!rank)continue;
         const person={...traitsFor(ctx,facts,who),book:entry?.traits};
         if(!person.book && !person.current && !person.original)continue;
-        const topic=assigned||'';
-        const implicitReply=!!exchange && !reply && rank===1;
-        candidates.push({who,person,rank,prior,tail,subject:lead||other?pair:null,topic,interaction:interaction || (lead || other?'双方交锋':''),spokenOnly:implicitReply && voiced,indirect:!!topic || implicitReply,
-            basis:lead||other?'本楼对抗':namedNow?'本楼点名':topic?'上楼安排与本楼变化 · '+topic:situation?'在场人物与原设条件':actor?.present?'MVU 在场':onList?'上楼正文与交互名单':here?'上楼正文与 ACU':'上楼互动'});
+        const recent=has(tail) || actor?.present===true || who===main && prev?.name===main;
+        const engaged=here!==false && (recent || (here && has(body)) || who===main && !ctx.groupId && !prev);
+        people.push({who,aliases,has,here,onList,person,engaged,actor});
+    }
+    if(!people.length)return {skip:'没有读到具名人物的性格资料'};
+    // A specific recipient, including a named bystander without traits,
+    // takes precedence over the last speaker. Never hand their line to a lead.
+    const outside=speech.outside.toLowerCase();
+    const addressed=[...names].filter(n=>n && ['问','向','对','对着','朝','看着','望着','盯着','面向','递给','交给','转向']
+        .some(v=>outside.includes(v+n.toLowerCase()))).sort((a,b)=>b.length-a.length);
+    const target=addressed[0] || speech.target;
+    const speaker=ctx.groupId?'':lastAddress(body,[...names]);
+    const candidates=[];
+    let matched=false,available=0;
+    for(const item of people){
+        const {who,aliases,here,has,onList,person,engaged,actor}=item;
+        const lead=aliases.includes(pair?.actor),other=aliases.includes(pair?.other);
+        const direct=!!target && (aliases.includes(target) || !addressed.length && has(target));
+        if(target && !direct && !lead && !other)continue;
+        if(direct)matched=true;
+        if(actor?.present===false || here===false && !lead && !other && !direct)continue;
+        const namedNow=has(speech.outside) || !!speech.spoken && aliases.some(n=>speech.spoken.startsWith(n));
+        const addressMain=who===main && !ctx.groupId && /^(?:[“「『]?你|我问你|我对你)/.test(text);
+        if(!engaged && !direct && !lead && !other && !namedNow && !addressMain)continue;
+        if(ctx.groupId && !(direct||namedNow||lead||other))continue;
+        available++;
+        const assigned=implicit && engaged && priorAssignment(body,changes,declined,aliases);
+        const offered=engaged && aliases.includes(speaker);
+        const situation=engaged && !/^(?:他|她|对方)|转场|假如|如果|假设/.test(text) && explicitSituation(person,text);
+        const reply=(!declined || offered || namedNow)?responseKind(text,aliases,offered):'';
+        const interaction=assigned || reply || (!declined && speech.kind) || (lead||other?'双方交锋':'');
+        const visibleDecision=interaction || situation || direct || namedNow || addressMain || continuation;
+        if(!visibleDecision)continue;
+        const rank=direct?9:lead?8:other?7:namedNow?6:assigned?5:offered?4:addressMain?3:situation?2:1;
+        const indirect=!(direct || namedNow || lead || other || addressMain);
+        const source=actor?.present?'MVU 在场':onList?'上楼正文与交互名单':here?'上楼正文与 ACU':who===main?'当前角色卡':'上楼互动';
+        const basis=lead||other?'本楼对抗':direct||namedNow?'本楼点名':assigned?'上楼安排与本楼变化 · '+assigned:
+            offered?'上楼直接问答':situation?'在场人物与原设条件':source;
+        candidates.push({who,person,rank,tail,subject:lead||other?pair:null,topic:assigned||'',interaction,
+            indirect,spoken:indirect?speech.spoken:'',basis});
+    }
+    if(!candidates.length){
+        if(target && !matched)return {skip:'明确指向其他人，对方没有可用性格资料'};
+        if(!available)return {skip:'已读取性格，但当前没有可确认在场的互动人物'};
+        return {skip:'已读取在场人物，未发现公开回应、行动抉择或原设条件'};
     }
     candidates.sort((a,b)=>b.rank-a.rank);
-    if(candidates[1]?.rank===candidates[0]?.rank)return null;
-    return candidates[0];
+    const best=candidates[0],tied=candidates.filter(c=>c.rank===best.rank);
+    if(tied.length>1)return {skip:'有 '+tied.length+' 位同等相关人物，无法确定回应者'};
+    const prior=historyFor(ctx,index,best.who);
+    if(!continuation)prior.intent='';
+    if(best.indirect && best.interaction && !best.topic)best.basis+=' · '+best.interaction+'，仅在知情时生效';
+    return {...best,prior};
 }
 const hits=check=>(check.items??[check]).filter(item=>item.hit);
 const plainTrait=s=>s.replace(/^(极度|极端|极其|强烈|非常|格外|一贯|总是|始终|经常|通常|偶尔)(?=.{2})/,'');
 // Local comparison only. No raw prompts or world-book passages are copied
 // to the run log. A word count cannot identify which other layer supplied it.
 export function traitAuditTerms(ctx,index,hint,facts){
-    const cast=castFor(ctx),prev=ctx.chat.slice(0,index).findLast(m=>!m.is_system&&!m.is_user);
-    const active=roster(prev),acu=acuRoster(cast),body=visibleBody(prev?.mes).slice(-440);
-    const who=hint.who || [...cast.keys()].find(n=>active.has(n) || acu?.get(n) && body.includes(n)) || mainName(ctx);
+    const cast=castFor(ctx),who=hint.who;
     if(!who)return [];
     const person=traitsFor(ctx,facts,who),raw=[cast.get(who)?.traits,person.current,person.original];
     const items=hint.check?.items??(hint.check?[hint.check]:[]);
@@ -206,10 +221,9 @@ function cue(result,token){
     const lead=intent?'沿用并原样填决定「'+intent+'」':prior?'前情「'+prior+'」':'';
     const choice=[lead,chosen.length && '本次取舍体现「'+plainTrait(chosen[0].trait)+'」',
         chosen.length>1 && '兼顾「'+plainTrait(chosen[1].trait)+'」，合为一个反应',
-        quiet.length && (quiet.some(c=>/控制欲|掌控欲|支配欲|占有欲/.test(c.trait))?
-            '这次让对方自行选择，不代为决定或变相干涉':'未中倾向本次收住，按情境自然回应'),
+        quiet.length && (chosen.length?'其余倾向本次收住':'惯常倾向本次收住，按眼前处境自然回应'),
         '守原有动机和底线，不反转人设或改成败'].filter(Boolean).join('，');
-    const condition=pending?'若实际交涉，':observedOnly?'仅本人知情且须回应时，':'';
+    const condition=pending?'若实际交涉，':observedOnly?'仅本人知情且须回应时生效，勿强拉入场。':'';
     return condition+who+'：'+choice+'。末附<!--LP-'+token+' 决定|本人行为原句-->各≤12字，无新抉择X，事毕E。';
 }
 function describe(result){
@@ -243,14 +257,14 @@ export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
         old?.who && old.check?.trait && typeof old.check.hit==='boolean'){
         result={who:old.who,check:{...old.check},intent:safeIntent(old.intent)};
     }else{
-        if(!raw || raw.length>1600 || /出戏|系统指令|\bOOC\b/i.test(raw))return skip('非明确互动');
-        const text=publicAction(raw);
-        if(!text)return skip('非明确互动');
+        if(!raw || /出戏|系统指令|\bOOC\b/i.test(raw))return skip('空输入或场外说明');
+        const text=publicAction(raw.slice(-4096));
+        if(!text || /^[。！？…\s]*$/.test(text))return skip('仅有未说出口的想法');
         if(!scene?.cases?.some(c=>c.kind==='opposed') &&
             (/回忆|听说|想起|提起|照片里|梦见|传闻/.test(text) || /^(?:我)?(?:向.{1,16})?(?:问好|打招呼|道早安|早安|晚安|你好|谢谢)[。！!，]*$/.test(text)))
-            return skip('日常或转述，沿用剧情');
+            return skip('日常、回忆或转述');
         const focus=focusFor(ctx,index,facts,scene,text);
-        if(!focus)return skip('未确认主要互动对象，沿用原设');
+        if(focus.skip)return skip(focus.skip);
         const {who,person,prior,tail,subject,basis,topic,indirect}=focus;
         // A name in the narration is not by itself a decision. A brief reply
         // may refer back to a condition set up in the preceding exchange.
@@ -259,7 +273,7 @@ export function rpgExpression(ctx,turn,facts,index,scene,random=Math.random){
             !/并未|没有|不是|转场|换个话题|次日|翌日/.test(text);
         // Do not attach the player's unspoken aside to an implicitly
         // addressed character just because it follows quoted dialogue.
-        const said=focus.spokenOnly?text.match(/[「“『"]([^」”』"]+)[」”』"]/u)?.[1]??'':text;
+        const said=focus.spoken || text;
         const normalizeReply=s=>publicAction(s).replace(/(?:还是|依然|仍然|继续|仍旧|接着)|[\s，,。！？…]/g,'');
         const repeated=prior.previousInput && normalizeReply(prior.previousInput)===normalizeReply(raw);
         const context={text:said,directChoice,related:response?tail.slice(-160):'',topic,
@@ -304,7 +318,7 @@ export function settleRpgTrait(msg,pending){
     if(/^[XE]$/i.test(raw) && !result.intent){
         const end=raw.toUpperCase()==='E';
         row.check={...check,skip:true};
-        row.cue=end?'原决定已结束':'无新抉择，沿用剧情';
+        row.cue=end?'原决定已结束':'本楼没有新抉择';
         if(end)row.intent='';
     }else{
         const parts=raw.split(/[|｜]/).map(v=>v.trim());
@@ -328,6 +342,6 @@ export function settleRpgTrait(msg,pending){
         }else row.cue='未核对到本次正文摘录，表现待确认';
     }
     decision.status=who+' · '+row.cue;
-    pending.log('行为 · '+decision.status+(row.quote?' · 正文摘录「'+row.quote+'」':''));
+    pending.log('行为 · '+decision.status+(row.quote?' · 正文摘录「'+row.quote+'」':row.check.skip?' · 已掷骰，本楼未采用':''));
     return matches.length>0;
 }

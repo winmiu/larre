@@ -640,7 +640,7 @@ async function readBeforeMount(ctx,profile,key,log){
     const player=ctx.chat[playerIndex(ctx)],selected=selectedPages(profile);
     const current=()=>!terminal && key===chatKey() && player===context()?.chat?.[playerIndex(context())];
     try{
-        const data=await currentTables(ctx,selected);
+        const data=await currentTables(ctx,selected,true);
         if(!current())return;
         rememberCast(ctx,data.cast);
         rememberRpgScene(ctx,data.boundaries);
@@ -674,7 +674,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             return;
         }
         if(plus)watchTables(()=>terminal?.invalidate(true));
-        const loading=plus && (terminal?terminal.ready():readBeforeMount(ctx,profile,key,log));
+        const loading=plus && (terminal?terminal.ready(true):readBeforeMount(ctx,profile,key,log));
         if(loading){
             const last=ctx.chat[playerIndex(ctx)];
             let timer;
@@ -765,17 +765,23 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const hint=plus?rpgExpression(ctx,turn,facts,index,bounds,rand01):floorExpression(ctx,turn,facts,index);
         const sourceInfo=plus?(facts.source==='未找到 MVU 快照'?'无 MVU 快照':'MVU '+facts.source+' '+facts.actors.size+' 人')+' · '+traitSources(ctx,index):
             facts.source+' · 识别人物 '+facts.actors.size;
-        const drawInfo=!plus?'':!hint.check?'未掷骰，未加性格提示 · ':
-            previousTrait===turn.rpgTrait?'沿用本楼骰点 · ':'本机检定 · ';
-        log('资料 · '+sourceInfo+' · '+(facts.limited?'读取已达上限 · ':'')+'性格 · '+drawInfo+hint.reason);
-        if(plus && hint.line)log('性格提示 · '+hint.line.split('末附<!--LP-')[0]);
+        const sources=(plus?'资料 · '+label+' · ':'资料 · ')+sourceInfo+(facts.limited?' · 读取已达上限':'');
+        if(plus){
+            log(sources);
+            const draws=hint.check?.items?.length || (hint.check?1:0);
+            const locked=previousTrait===turn.rpgTrait || (turn.traitDecision?.result?.check && !hint.focus);
+            const status=!draws?'未掷骰，未加性格提示':locked?'沿用本楼骰点':'已掷骰 '+draws+' 项';
+            log('性格检定 · '+status+' · '+hint.reason);
+            if(hint.line)log('性格提示 · '+hint.line.split('末附<!--LP-')[0]);
+        }else log(sources+' · 性格 · '+hint.reason);
         const playerScene=inline?.hints?.playerScene??campaign?.playerScene;
         if(plus && playerScene)log('本楼提示 · 玩家取舍依本人设和明示意愿'+(playerScene==='choice'?'':' · 施救条件和实际效果分开判'));
         const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
-        const rule=plus?rpgBoundaryPrompt(bounds):boundaryPrompt(bounds,true);
-        if(rule)log((plus?'通用剧情边界 · ':'')+rule);
+        const principle=campaign && bounds.principle?'【剧情约束】'+bounds.principle:'';
+        const rule=plus?(campaign?principle:rpgBoundaryPrompt(bounds)):boundaryPrompt(bounds,true);
+        if(rule)log(plus?'剧情约束（独立于性格检定） · '+rule.replace('【剧情约束】',''):rule);
         const forecast=judged?classicForecast(turn,bounds):null;
-        const prompt=[!inline && !campaign && !turn.verdict && rule,campaign && bounds.principle && '【原设】'+bounds.principle,
+        const prompt=[!inline && !campaign && !turn.verdict && rule,principle,
             hint.line && '【本楼行为】'+hint.line,basePrompt,forecast?.prompt].filter(Boolean).join('\n');
         const reportMode=plus?'plus':'classic';
         const reused=plus?!!campaign && previousCampaign===campaign:!!turn.verdict && !judged;
@@ -1447,7 +1453,8 @@ export function onActivate() {
     if (types.GENERATION_ENDED) ctx.eventSource.on(types.GENERATION_ENDED, generationEnded);
     if (types.GENERATION_STOPPED) ctx.eventSource.on(types.GENERATION_STOPPED, () => {
         judgeJob?.abort();
-        pendingVerdict?.log('生成已停止，本楼保留当前骰点。', 'notice');
+        pendingVerdict?.log('生成已停止，'+(pendingVerdict?.report?.mode==='plus' && pendingVerdict.turn.rpgTraitSkip?
+            '本楼未掷性格骰，保留其他骰点。':'本楼保留当前骰点。'), 'notice');
         const pending=pendingVerdict,live=context(),player=live?.chat?.at(-1);
         markTraitStage(pending,'stopped');
         if(pending?.report.mode==='plus' && pending.key===chatKey() && player?.is_user &&

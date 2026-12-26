@@ -313,7 +313,19 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         if(entries.length)detail.append(reference);
         filterRows();
     }
-    let loading,booksDirty=true;
+    let loading,booksDirty=true,lastRead;
+    function ready(forTurn=false){
+        if(!forTurn)return sync();
+        const ctx=getContext(),player=ctx?.chat?.findLast(m=>m?.is_user);
+        const card=ctx?.characters?.[ctx.characterId],book=card?.data?.extensions?.world;
+        // The same floor can be regenerated. Two consecutive identical
+        // messages, or a deleted and replaced floor, are still new turns.
+        const same=lastRead && lastRead.player===player && lastRead.text===player?.mes &&
+            lastRead.card===card && lastRead.book===book && lastRead.key===getKey() &&
+            lastRead.chatBook===ctx?.chatMetadata?.world_info;
+        lastRead={key:getKey(),card,book,player,text:player?.mes,chatBook:ctx?.chatMetadata?.world_info};
+        return sync((!same || partial)?'turn':false);
+    }
     function readBranch(ctx,state){
         snapshot=key?ctx:null;
         const current=snapshot?.chat ? state ?? visibleState(ctx,characterState(ctx,getProfile?.())):null;
@@ -362,7 +374,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
                 now?.chat?.length===length && now?.chat?.at(-1)?.swipe_id===swipe;
         };
         try {
-            const result = await currentTables(ctx,selected,force);
+            const result = await currentTables(ctx,selected,Boolean(force));
             if(!currentRequest())return;
             // The active book is already valid while optional ACU data is
             // loading. A slow export must not erase this turn's cast.
@@ -382,7 +394,7 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
                     stale=booksDirty=true;
                     return sync();
                 }
-                pending=false;refreshed=force;
+                pending=false;refreshed=force===true;
                 readBranch(getContext());
                 render();
             }
@@ -401,5 +413,5 @@ export function setupTerminal(root, getContext, getKey, getPages, getProfile, re
         stale=true;
         if(root.querySelector('.lr-shell').open) refresh();
     }
-    return {refresh,invalidate,ready:()=>sync()};
+    return {refresh,invalidate,ready};
 }

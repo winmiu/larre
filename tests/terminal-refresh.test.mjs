@@ -139,6 +139,31 @@ test('a card attribute and its copied baseline are shown once, then manual edits
     assert.match(values()[0].textContent,/手动调整.*18/);
 });
 
+test('each new player input rereads linked traits without a manual refresh or book update event',async t=>{
+    const c=scenario();
+    c.chatMetadata.world_info='人物';
+    let calls=0,trait='直率';
+    c.loadWorldInfo=async()=>{calls++;return {entries:[{content:'姓名：徐青\n性格：'+trait}]};};
+    const {panel,home,open}=setup(t,c);
+    c.chat.push({is_user:true,mes:'为什么？'});
+    await panel.ready(true);open('personality');
+    const page=home.querySelector('#lr-personality');
+    assert.match(page.textContent,/直率/);
+    await panel.ready(true);assert.equal(calls,1);
+    c.chat.push({mes:'他摇了摇头。'},{is_user:true,mes:'为什么？'});
+    trait='谨慎';
+    await panel.ready(true);
+    assert.equal(calls,2);
+    assert.match(page.textContent,/谨慎/);
+    assert.doesNotMatch(page.textContent,/直率/);
+    c.chat.at(-1).mes='怎么回事？';trait='随和';
+    await panel.ready(true);
+    assert.match(page.textContent,/随和/);
+    trait='果断';c.chat.splice(-1,1,{is_user:true,mes:'怎么回事？'});
+    await panel.ready(true);
+    assert.match(page.textContent,/果断/);
+});
+
 test('the open personality panel cannot carry the previous book through a forced or failed refresh',async t=>{
     const c=scenario();
     c.chatMetadata.world_info='人物';

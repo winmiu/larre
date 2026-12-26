@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bindPersonality,personalityList,rpgTraitView,selectedRpgReply} from '../personality.js';
+import {bindPersonality,personalityList,rpgTraitView,selectedRpgReply,evaluationHistory} from '../personality.js';
 import {stringHash} from '../reply-audit.js';
 
 const ctx=(...chat)=>({chatId:'sample',characterId:0,characters:[{name:'沈云',data:{personality:'谨慎'}}],chat});
@@ -32,6 +32,21 @@ test('system messages and other speakers do not split the player turn',()=>{
     b.extra.larrePersonality.cue='无新抉择';
     assert.equal(rpgTraitView(c,'沈云').floor,3);
     assert.match(rpgTraitView(c,'徐青').status,/跳过/);
+});
+
+test('per-turn review moves forward on a skipped floor and a stop; changing input invalidates only that floor',()=>{
+    const a=player(1),b=player(2),c=player(3),skipped=b.extra.larreDiceFloorV2;
+    prepare(a).stage='received';prepare(c).stage='stopped';
+    skipped.rpgTraitSkip={signature:stringHash(b.mes),token:skipped.token,reason:'普通寒暄'};
+    const chat=ctx(a,reply(a),b,{mes:'你好。'},c);
+    const list=evaluationHistory(chat);
+    assert.deepEqual(list.map(e=>e.floor),[5,3,1]);
+    assert.match(list[0].status,/停止/);
+    assert.match(list[1].status,/未掷骰.*普通寒暄/);
+    assert.match(list[2].status,/已核对/);
+    assert.equal(list[0].draws.length,2);
+    b.mes+='编辑';
+    assert.deepEqual(evaluationHistory(chat).map(e=>e.floor),[5,1]);
 });
 
 test('a single empty swipe slot can use message evidence, other swipes cannot borrow it',()=>{
@@ -112,7 +127,10 @@ test('the selected X/E or missing LP keeps its own roll, a vacant swipe cannot b
     assert.equal(skip.draws.length,2);
     assert.equal(skip.record,undefined);
     assert.equal(personalityList(c,true)[0].rows.length,0);
+    assert.equal(personalityList(c,true)[0].unused[0].floor,2);
+    assert.equal(personalityList(c,true)[0].unused[0].check.items[0].roll,28);
     delete row.check.skip;
+    assert.equal(personalityList(c,true)[0].unused,undefined);
     row.cue='未核对到本次正文摘录，表现待确认';
     assert.match(rpgTraitView(c).status,/待核对/);
     assert.equal(rpgTraitView(c).draws.length,2);
