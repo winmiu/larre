@@ -5,6 +5,7 @@ export function logSettlement(log,receipt){
     const rolls=Array.isArray(receipt?.rolls)?receipt.rolls:[];
     const used=rolls.filter(r=>r && !r.skipped && !r.blocked && !r.outOfScope);
     const results=used.slice(0,2).map(r=>{
+        if(r.intervention)return r.who+' · '+r.name.slice(0,22)+' d100='+r.total+(r.success?' ≤ ':' > ')+r.dc+'% '+(r.success?'成功':'失败');
         const dc=r.dc==null?'':' / '+(r.kind==='opposed'?'对手 ':'难度 ')+r.dc;
         const dice=Array.isArray(r.dice)?r.dice:[];
         const score=dice.length && r.faces?'d'+r.faces+'='+dice.join(','):'';

@@ -2,10 +2,16 @@ import {boundaryFor,boundaryPrompt,rememberBoundaries} from './world-boundary.js
 import {negotiationCheck,visibleBody,startNegotiation,withNegotiation} from './negotiation.js';
 import {collectRpgFacts,copyPrinciples,scenePrinciple} from './scene-principles.js';
 import {collectLeverage,leverageFor,participants} from './rpg-leverage.js';
+import {accessEntries,accessSnapshot,hasAccess} from './rpg-access.js';
+import {collectBoundaryFacts} from './boundary-facts.js';
 
 // Enrich the existing worldbook scan. No copy of card text goes into a floor.
 const books=new WeakMap();
+const publicSources=new WeakMap();
 export function collectRpgEvidence(entries,people=new Map()){
+    const rows=publicSources.get(people)??new Map();
+    collectBoundaryFacts(accessEntries(entries),rows);
+    publicSources.set(people,rows);
     collectRpgFacts(entries,people);
     collectLeverage(entries,people);
     return people;
@@ -24,6 +30,14 @@ export function rpgScene(ctx,index,player){
     const message=String(ctx.chat[index]?.mes??'');
     const history=ctx.chat.slice(0,Math.max(0,index));
     const prior=history.findLast(m=>!m.is_user && !m.is_system);
+    const previous=history.findLast(m=>m?.is_user)?.extra?.larreDiceFloorV2?.campaign;
+    const extra=prior?.swipe_info?.[prior?.swipe_id??0]?.extra??prior?.extra;
+    scene.priorIntervention=!!previous?.id && previous.id===extra?.larreCampaignReceipt?.id &&
+        previous.rolls?.some(r=>r.intervention && r.success);
+    // The access check runs only when an action supplies evidence. Never
+    // feed this turn's new narrative back as its own source of authority.
+    const access={players:scene.players,people:publicSources.get(people),access:accessSnapshot(ctx,index)};
+    scene.hasAccess=(who,proof,state)=>hasAccess(ctx,index,access,state,who,proof);
     // An explicit name can identify a negotiator even on a card with no
     // occupation or permissions. It is not a grant of authority.
     const names=new Set([...scene.names,...participants(people)]);

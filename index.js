@@ -21,7 +21,8 @@ import { customKey, normalizeAddress, JudgeConfigError } from './judge-api.js';
 import { saveAudit, stringHash } from './reply-audit.js';
 import { createFloatingEntry } from './floating-entry.js';
 import {currentTables,selectedPages} from './rpg-sheets.js';
-import { prepareCampaign, prepareInline, readInlinePlan, settleInline, narration, confirmCampaign } from './rpg-host.js';
+import { prepareCampaign, prepareInline, readInlinePlan, settleInline, narration, confirmCampaign, settleAddedActions } from './rpg-host.js';
+import {actionWarnings} from './rpg-action-audit.js';
 import { attachReceipt, stateBefore, playerIndex } from './rpg-engine.js';
 import { setupCampaignPanel } from './rpg-panel.js';
 import { setupTerminal } from './rpg-terminal.js';
@@ -541,9 +542,9 @@ function receiveVerdict(id, type) {
         const stamp=readRecord(msg.mes,token);
         pending.body=msg.mes;
         settleRpgTrait(ctx,pending,stamp);
-        let fields={};
+        let fields={},written;
         if(stamp && stamp.body.trim()){
-            try { fields=timeFields(JSON.parse(stamp.record)); }
+            try { written=JSON.parse(stamp.record);fields=timeFields(written); }
             catch { pending.log('主楼时间格式不完整，沿用已有计时。','notice'); }
             msg.mes=stamp.body;
             const i=msg.swipe_id??0;
@@ -553,11 +554,13 @@ function receiveVerdict(id, type) {
             if(display)msg.extra.display_text=display.body;
             ctx.updateMessageBlock?.(id,msg);
         }
-        if(pending.campaign.conditional && !foreignRecord && msg.mes.trim()){
+        if((pending.campaign.conditional || pending.campaign.actionSlots) && !foreignRecord && msg.mes.trim()){
             pending.campaign=confirmCampaign(pending.campaign,pending.boundary,msg.mes);
+            pending.campaign=settleAddedActions(ctx,pending.turn,profileFor(initSettings(),pending.key),pending.campaign,pending.boundary,written);
             pending.turn.campaign=pending.campaign;
             pending.report.counts=pending.campaign.counts;
         }
+        for(const line of actionWarnings(msg.mes,pending.campaign.rolls))pending.log(line,'notice');
         const warning=reviewBargain(pending.campaign.rolls,msg.mes);
         if(warning)pending.log('正文待核 · '+warning+'。','notice');
         const careWarning=reviewCare(pending.campaign,msg.mes);
@@ -775,7 +778,7 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
             log(sources);
             log('性格 · '+hint.reason);
         }else log(sources+' · 性格 · '+hint.reason);
-        const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
+        const basePrompt=inline?.prompt ?? (campaign ? narration(campaign,ctx,turn)+'\n'+timeRule+'正文末附<!--LR-'+turn.token+' {"date":"原历年月日","clock":"HH:mm"} -->' : storyPrompt(turn, standardNotes));
         const principle=campaign && bounds.principle?'【剧情约束】'+bounds.principle:'';
         const rule=plus?(campaign?principle:rpgBoundaryPrompt(bounds)):boundaryPrompt(bounds,true);
         if(!plus && rule)log(rule);
@@ -789,6 +792,8 @@ globalThis.LarreDiceIndependentInterceptor = async function (requestChat, _conte
         const independent=plus?!!campaign:judged;
         const supply=reused ? (old?.settled ? old.supply : null) : independent ? {source:'judge',confirmed:true,pool:{}} :
             {source:'inline',confirmed:false,pool:poolSizes(freshPool)};
+        if(plus && inline && !reused)supply.pool[100]=(supply.pool[100]??0)+floorDice(turn).length;
+        if(plus && campaign?.actionSlots && !reused)supply.late=campaign.actionSlots;
         const report={mode:reportMode,token:turn.token,text:stringHash(String(ctx.chat[playerIndex(ctx)]?.mes??'')),
             scope:plus?campaignScope(profile).key:null,base:plus?stateBefore(ctx).head:null,
             limit:floorDice(turn).length,supply,reused,counts:plus?campaign?.counts:classicCounts(turn.verdict)};

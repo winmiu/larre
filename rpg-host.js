@@ -1,5 +1,7 @@
 import {cardMeters,visibleState} from './scene-data.js';
 import {opposedCheck} from './world-boundary.js';
+import {actionRule,needsAction} from './rpg-action.js';
+import {actionWarnings} from './rpg-action-audit.js';
 import {rpgScene,limitedCheck,concession,limits,actualNegotiation} from './rpg-scene.js';
 import {guardTerms,reviewBargain} from './rpg-terms.js';
 import {campaignInstructions, diceNeeded, parsePlan, readPlan, sceneHints, resolveNames} from './rpg-input.js';
@@ -75,7 +77,7 @@ function frameFor(ctx,turn,profile) {
         hints.playerScene=mode;
         hints.playerRule=playerRule(mode,playerTraits(ctx));
     }
-    if(boundary.cases.length)hints.lead='';
+    if(boundary.cases.length || needsAction(message))hints.lead='';
     return {state,scope,text,index,dossier,boundary,reconcile:profile?.reconcile,limit:floorDice(turn).length,hints};
 }
 
@@ -99,7 +101,40 @@ export async function prepareCampaign(ctx,cfg,turn,profile,type,maxContext,signa
         const roll=settle(trial,{...frame,random}).rolls[0];
         if(roll?.negotiation)receipt.conditional={...roll,context:pending.context};
     }
+    const free=frame.limit-Math.max(plan.checks.length,receipt.rolls.length)-Number(!!receipt.conditional);
+    if(free>0 && !receipt.ledgerIssue && frame.scope.rules.length)receipt.actionSlots=free;
     return receipt;
+}
+
+// The independent judge cannot foresee actions introduced by the writer.
+// Only the first completed reply may use the unspent part of this floor.
+export function settleAddedActions(ctx,turn,profile,c,boundary,written){
+    if(!c.actionSlots)return c;
+    const {actionSlots,...next}=c;
+    if(written?.checks==null || Array.isArray(written.checks) && !written.checks.length)return next;
+    const scope=campaignScope(profile,turn.houseRules);
+    try{
+        const checks=written.checks;
+        if(!scope.matches(c) || !Array.isArray(checks) || checks.length>actionSlots ||
+            checks.some(q=>!q || !Array.isArray(q.x)))throw Error('无效的新增行动');
+        const plan=readPlan({checks},scope);
+        const index=playerIndex(ctx);
+        const state=scope.state(visibleState(ctx,characterState(ctx,profile,stateBefore(ctx)),index));
+        const added=settle(plan,{scope,state,boundary,limit:actionSlots,locked:c.rolls,pools:turn,
+            rollDie:()=>{throw Error('只接受新增干预');}});
+        const rolls=added.rolls.filter(r=>!r.outOfScope);
+        if(!rolls.length)throw Error('未启用的栏目');
+        next.rolls=[...c.rolls,...rolls];
+        const counts={...c.counts,used:{...c.counts.used}};
+        for(const k of ['success','failure','skipped'])counts[k]+=added.counts[k];
+        if(added.counts.used[100])counts.used[100]=(counts.used[100]??0)+added.counts.used[100];
+        next.counts=counts;
+        next.notes=[...c.notes.filter(n=>!n.startsWith('免检')),...added.notes];
+        next.id=stringHash(JSON.stringify([c.id,rolls]));
+    }catch{
+        next.notes=[...c.notes,'正文待核 · 新增干预格式、数量或规则不符，保留原裁定。'];
+    }
+    return next;
 }
 
 function deferMeeting(plan,scene){
@@ -182,7 +217,9 @@ function checkReports(plan,rolls,corrections) {
         for(const reported of [expected?.[i],c.expected,c.success,c.result]) {
             if(reported===undefined)continue;
             const result=typeof actual!=='string' && typeof reported==='string' && Object.hasOwn(aliases,reported.trim())?aliases[reported.trim()]:reported;
-            if(result!==actual && roll.social){
+            if(result!==actual && roll.intervention){
+                corrections.add('第'+(i+1)+'项干预与所报结果不符，按本楼骰点记为'+(actual?'成功':'失败')+'。');
+            }else if(result!==actual && roll.social){
                 corrections.add('第'+(i+1)+'项交涉与所报结果不符，按双方实际骰点记为'+(actual?'成功':'失败')+'。');
             }else if(result!==actual)throw Error('第'+(i+1)+'项「'+roll.name+'」与本机骰序核对不符，本机为'+(actual===true?'成功':actual===false?'失败':actual??'未触发'));
         }
@@ -312,10 +349,11 @@ export function settleInline(turn,frame,record,keepChecks=false,body) {
     if(warning)receipt.notes.push('正文待核 · '+warning+'。');
     const careWarning=reviewCare(receipt,body);
     if(careWarning)receipt.notes.push('正文待核 · '+careWarning+'。');
+    receipt.notes.push(...actionWarnings(body,receipt.rolls));
     return receipt;
 }
 
-export function narration(c,ctx) {
+export function narration(c,ctx,turn) {
     const clock=c.seconds && c.rolls.length?'经过 '+c.seconds+' 秒。':'';
     const roll=c.conditional;
     const visible={...c,notes:c.ledgerIssue?[]:roll?c.notes.filter(n=>!n.startsWith('免检')):c.notes.filter(n=>!n.startsWith('正文待核')&&!n.startsWith('回执缺少目标'))};
@@ -325,5 +363,8 @@ export function narration(c,ctx) {
     const current=c.ongoing?.split('，').filter(s=>!/(?:^|·)(?:set|add|note)\s*$/i.test(s)).join('，');
     const ongoing=current?'仍持续：'+current+'。\n':'';
     const agency=c.playerScene?playerRule(c.playerScene,playerTraits(ctx),true)+'\n':'';
-    return '【larre · 本楼已结算】\n'+agency+ongoing+describeTurn(visible)+'\n'+clock+cue+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。';
+    const extra=turn && c.actionSlots?'仅正文新增干预在同条记录补checks，最多'+c.actionSlots+'项。'+
+        actionRule(turn,true,c.rolls.filter(r=>r.intervention && !r.skipped).length,c.actionSlots):
+        '未判干预含幕后、跳时只写尝试。';
+    return '【larre · 本楼已结算】\n'+agency+ongoing+describeTurn(visible)+'\n'+clock+cue+'逐项目标成功须达成，失败不得变相达成，同楼不得抵消。挽回等下条玩家消息。篇幅、文风与其他情节依主预设，正文隐藏骰点和账本。'+extra;
 }

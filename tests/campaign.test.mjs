@@ -173,13 +173,14 @@ test('default RPG uses only the main reply, rejects missing or conflicting recor
   await generate('swipe');
   receive('检查了笔迹。'+marker(plan),'swipe');
   assert.equal(ctx.chat[1].swipe_info[1].extra.larreDiceReports.plus.settled,true);
-  assert.deepEqual(turn.diceReports.plus.supply.pool,poolSizes(turn.campaignDice));
+  const supplied={...poolSizes(turn.campaignDice),100:turn.dice.length};
+  assert.deepEqual(turn.diceReports.plus.supply.pool,supplied);
   assert.equal(currentState(ctx.chat).seconds,5);assert.equal(turn.campaignIssue,undefined);
   assert.equal(ctx.chat[1].swipes[0],'旧候选');assert.equal(ctx.chat[1].swipes[1],'检查了笔迹。');assert.equal(ctx.chat[1].extra.display_text,'检查了笔迹。');
   assert.equal(turn.campaign.rolls[0].dice[0],turn.campaignDice[20][0]);
   assert.match(await generate('continue'),/本楼已结算/);
   receive('检查了笔迹。他收好信。','continue');assert.equal(currentState(ctx.chat).seconds,5);
-  assert.equal(turn.diceReports.plus.reused,true);assert.deepEqual(turn.diceReports.plus.supply.pool,poolSizes(turn.campaignDice));
+  assert.equal(turn.diceReports.plus.reused,true);assert.deepEqual(turn.diceReports.plus.supply.pool,supplied);
   ctx.chat.push({is_user:true,mes:'晚上好。'});await generate('normal');
   const next=ctx.chat[2].extra.larreDiceFloorV2;
   ctx.chat.push({mes:'晚上好。<!--LR-'+next.token+' {"checks":[],"effects":[],"expected":[]} -->'});

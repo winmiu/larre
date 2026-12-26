@@ -37,7 +37,7 @@ export function reportText(report) {
     const sum = values => Object.values(values).reduce((a,b) => a+b, 0);
     const injected = supply?.confirmed ? sum(supply.pool) : null;
     if (reused) lines.push('本次沿用已确认的结算。下面是原判定的用骰记录。');
-    if (supply?.source === 'judge') lines.push('独立裁判 · 主楼只接收裁定，预注入候选骰 0 颗。');
+    if (supply?.source === 'judge') lines.push(supply.late?'独立裁判 · 主楼另备 '+supply.late+' 颗干预骰。':'独立裁判 · 主楼只接收裁定，预注入候选骰 0 颗。');
     else if (injected !== null) lines.push('主楼已注入 ' + injected + ' 颗候选骰。');
     else if (supply) lines.push('已备 ' + sum(supply.pool) + ' 颗候选骰，尚未确认送达主楼。');
     else lines.push('这条旧记录没有保存注入数量。');

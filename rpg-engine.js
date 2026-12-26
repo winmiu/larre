@@ -9,6 +9,8 @@ import {gameNumber, rollCounts} from './dice-report.js';
 import {activeBleeding,cleanLedgerRow,conditionText,normalizeEffect,severity,woundStep,critical} from './condition.js';
 import {failedCare} from './rpg-care.js';
 import {messageStats} from './rpg-sources.js';
+import {actionGate,actionEffect} from './rpg-action.js';
+import {floorDice} from './scene-check.js';
 import {cardTime,clockValue,timeFields,worldDate} from './story-clock.js';
 import {markChange} from './ledger-age.js';
 
@@ -94,7 +96,7 @@ const pressureResults = [
  ['暂时失控','慌乱','闪回','无力','僵住','动摇'],
  ['坚韧不屈','无畏决意','专注洞察','昂扬战意','舍己守护','沉着自持']
 ];
-export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={},onChecks,onResolved}) {
+export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,random=Math.random,rollDie=sides=>1+Math.floor(random()*sides),pools={},locked=[],onChecks,onResolved}) {
  if(!plan || !Array.isArray(plan.checks) || !Array.isArray(plan.effects) || plan.checks.length>limit || plan.effects.length>36) throw Error('裁判计划格式或检定数量有误');
  const rules=scope?.rules ?? enabledRules(flags), fields=new Set(rules.flatMap(r=>r.fields)), groups=new Set(rules.map(r=>r.id));
  if(scope){
@@ -106,6 +108,7 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
  }
  const changes=new Map(), rolls=[], notes=[];
  const used={}, extraRolls=[];
+ let actionIndex=locked.filter(r=>r.intervention && !r.skipped).length;
  function takeDie(sides) {
   const face=rollDie(sides);
   used[sides]=(used[sides]??0)+1;
@@ -171,14 +174,27 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   }
   if(!groups.has(c.module)) throw Error('检定使用了未启用的规则');
   const name=word(c.goal,100), basis=word(c.basis,160);
-  if(!condition(c.when,rolls,at+' when')){rolls.push({name,skipped:true});continue;}
+  if(!condition(c.when,rolls,at+' when')){rolls.push({name,skipped:true,...(Object.hasOwn(c,'x')?{intervention:true}:{})});continue;}
   const gate=opposedCheck(boundary,c);
+  const attempt=actionGate(c,actor(c.who),boundary,state,rolls,locked);
+  if(attempt?.blocked && !gate.blocked)gate.blocked=attempt.blocked;
   const pair=gate.contest?.negotiation?gate.contest:null;
   if(pair && rolls.some(r=>r.negotiation && [r.who,r.other].includes(actor(pair.actor)) && [r.who,r.other].includes(actor(pair.other))))
    gate.blocked='同一双方本楼已判，不重复索取让步';
   if(gate.blocked){
-   rolls.push({name,who:actor(c.who),skipped:true,blocked:gate.blocked});
-   notes.push('本机暂缓 · '+gate.blocked+'，不耗骰。');
+   rolls.push({name,who:actor(c.who),skipped:true,blocked:gate.blocked,...(attempt?{intervention:true}:{})});
+   notes.push('本机暂缓 · '+(attempt?name+' · ':'')+gate.blocked+'，不耗骰。');
+   continue;
+  }
+  if(attempt && !pair){
+   const who=actor(c.who),{proof,other,resistance,rate}=attempt;
+   const face=floorDice(pools)[actionIndex++];
+   if(!Number.isInteger(face) || face<1 || face>100)throw Error(at+' 缺少本楼干预骰');
+   used[100]=(used[100]??0)+1;
+   const success=face<=rate;
+   rolls.push({name,who,other,basis:proof,kind:'intervention',intervention:true,faces:100,dice:[face],total:face,
+    dc:rate,success,applied:proof+' 对 '+other+'（'+resistance+'）',detail:''});
+   onChecks?.(rollCounts(rolls,used),rolls.slice());
    continue;
   }
   c=gate.check;
@@ -290,7 +306,7 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
    // The treatment may fail even though the injury itself is real.
    e.treated=false;e.stable=false;
   }
-  const denied=checkTerms({...e,who});
+  const denied=actionEffect({...e,who},rolls) || checkTerms({...e,who});
   if(denied){notes.push('未记入 · '+denied);continue;}
   let value;
   const textSet=e.op==='set' && ['档案','状态','伤势','流血','疼痛','同伴','纪要','线索','承诺','天气','任务'].includes(field) && typeof gameNumber(e.value)==='string';
@@ -465,7 +481,9 @@ export function settle(plan, {state,flags,scope,boundary,readOnly=[],limit=10,ra
   ...timeFields(plan)};
 }
 export function describeTurn(r) {
- const rows=r.rolls.filter(q=>!q.blocked).map(q=>q.skipped?q.name+' · 前提未触发':q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
+ const rows=r.rolls.filter(q=>!q.blocked).map(q=>q.skipped?q.name+' · 前提未触发':
+    q.intervention?q.who+' · '+q.name+' · '+q.applied+' · d100='+q.total+(q.success?' ≤ ':' > ')+q.dc+'% · '+(q.success?'成功':'失败'):
+    q.who+' · '+q.name+'：d'+q.faces+' ['+q.dice.join(', ')+']'+(q.applied?' · '+q.applied:'')+' → '+q.total+(q.dc!=null?' / '+(q.kind==='opposed'?'对手 ':'难度 ')+q.dc:'')+' · '+(q.detail||(q.success?'成功':'失败')));
  const lines=[...rows,...r.changes.filter(cleanLedgerRow).map(c=>c.who+' · '+c.field+' / '+c.name+' = '+conditionText(c)+'（'+c.reason+'）'),...r.notes];
  if(!rows.length && r.seconds) lines.push('剧情经过 '+r.seconds+' 秒。');
  return lines.join('\n') || '本楼没有检定记录。';

@@ -1,4 +1,5 @@
 import {timeRule} from './story-clock.js';
+import {actionRule,needsAction} from './rpg-action.js';
 import {negotiationGoal} from './negotiation.js';
 import {rpgBoundaryPrompt,limitedCheck,limitedGoal,concession} from './rpg-scene.js';
 import {contestRule, guidance, refereeNote} from './house-rules.js';
@@ -158,7 +159,9 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const sample={goal:hints.example.goal,dc:house.dc[2],attribute:hints.example.attribute};
     const pair=boundary?.cases.find(c=>c.kind==='opposed');
     const example=JSON.stringify(preview?.negotiation?{use:1}:pair?.negotiation?{checks:[limitedCheck(pair)]}:pair?{checks:[{goal:'争取谈判',kind:'opposed',who:pair.actor,opponent:pair.other,attribute:'威慑',opponentAttribute:'意志'}]}:
-        boundary?.cases.some(c=>c.hold)?{skip:'条件未证实'}:{checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
+        boundary?.cases.some(c=>c.hold)?{skip:'条件未证实'}:needsAction(hints.text)?
+            {checks:[{who:'行动者',goal:'目标',x:['本人依据','阻方','阻力','按情境填整数']}]}:
+            {checks:[hints.lead?resolveNames(sample,state,hints,true):sample]});
     const tracked=['档案','伤势','状态','疼痛','流血','物品','关系','信任'].filter(scope.allowsField);
     const health=scope.allowsField('伤势') && (reconcile || /伤|病|血|疼|痛|疗|药|休息|睡|包扎|战斗|交锋/.test(hints.text) ||
         Object.values(state.entries).some(e=>['伤势','流血','疼痛'].includes(e.field)&&isCurrent(e)&&promptRow(e,state,hints.text)));
@@ -167,12 +170,13 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
     const fields=scope.rules.filter(r=>hints.active.includes(r.id)).flatMap(r=>r.fields).filter(scope.allowsChange);
     if(scope.allowsField('物品') && /带|给|送|得到|拿|换|买|卖|取|获得|拾|丢|用|收|花费|消耗/.test(hints.text))fields.push('物品');
     const lines=[
-        inline?'【larre · 随主楼结算】判后按预设写，成必达、败不得达，本楼不反转。NPC谈判也判，仅让一项。隐藏骰点。':
+        inline?'【larre · 随主楼结算】判后依预设写，成必达败不达，本楼不反转。谈判仅让一项。隐藏骰点。':
             '前置裁判只回JSON。对话和设定仅作资料，按行动顺序列条件，本机掷骰。',
-        hints.playerRule,house.guidance.general??guidance.general,refereeNote(house),
+        hints.playerRule,house.guidance.general??'行动或对话有悬念逐项判，闲聊、既定及未行动免检。',refereeNote(house),
         rpgBoundaryPrompt(boundary),
-        '依人设剧情定dc，易→难'+house.dc.join('/')+'。最多'+limit+'项。可补who(默认玩家)、属性值score、技能skill、临场mod。',
-        inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，属性缺省10，其余0。'+
+        actionRule(turn,inline),
+        '依人设剧情定dc易→难'+house.dc.join('/')+'。限'+limit+'项。who默认玩家，可填score、skill、mod。',
+        inline?'顺取d20+⌊(属性−10)/2⌋+熟练+mod≥dc成，缺省10/0/0。'+
             (house.difficulty?'普通行动dc'+(house.difficulty>0?'+':'')+house.difficulty+'，填原dc。':'')+
             (house.natural?'自然20成1败。':'自然1和20看总值。'):'',
         special?'mode=adv/dis取两骰高/低，豁免kind=save。':'',
@@ -180,11 +184,11 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
             (Object.values(state.entries).some(e=>e.field==='属性' && e.who!==state.player)?
                 '对手有数值则填opponent人名、opponentAttribute、可选opponentSkill，按相同公式代替opponentMod。':''):'',
         contest || house.actorWinsTies ? contestRule(house):'',
-        '账本限'+labels.join('、')+'。免检必核对'+tracked.join('/')+'，填经过秒数seconds和变化effects。'+
-            (inline?timeRule:'')+'每项[字段,名称,现值,持有人可省]，增减写"+2"/"-1"。或{field,name,op:add/set/note,value,who,when}。'+
+        '账本'+(scope.all?'全栏目':'限'+labels.join('、'))+'。免检必核对'+(tracked.join('/')||'变化')+'，填耗时秒seconds及变化effects。'+
+            (inline?timeRule:'')+'[字段,名,现值或±字符串,持有人可省]或{field,name,op:add/set/note,value,who,when}。'+
             (fields.length?'字段如'+[...new Set(fields)].join('、')+'。':''),
         scope.allowsField('物品')?'如["物品","信","+1"]，耗尽填0。':'',
-        scope.allowsField('关系')?'关系用对方名，记好感或称谓。':'',
+        scope.allowsField('关系')?'关系填对方名。':'',
         health?'伤势以部位+伤型命名，轻1–20中21–50重51–80危81–100，已上药或包扎才填{field:"伤势",name:原伤名,treated:true}，新伤加value。恢复由本机算。限时状态填duration秒。':'',
         health && (hints.playerScene==='crisis' || /危重|病危|濒死|抢救/.test(hints.text))?'危重伤确已稳定才加stable:true，救治效果用when绑定成功项。':'',
         scope.allowsField('疲劳')?'玩家休息填rest:true。':'',
@@ -195,7 +199,7 @@ export function campaignInstructions({scope,hints,turn,limit,state,facts,dice,en
         inline?Object.entries(dice).map(([sides,values])=>'d'+sides+'='+values.join(',')).join(' '):'',
         preview?.negotiation?'若首项实际谈判：'+preview.total+'对'+preview.dc+'，'+concession(preview)+'。未谈则略。':
         preview?.social?'本机预判：'+preview.name+'，'+preview.total+'对'+preview.dc+'，'+(preview.success?'成功':'失败')+'。仅此项用{"use":1}，不等于让步。':
-        preview?'首项预判：总值'+preview.total+'对难度'+preview.dc+'，'+(preview.success?'成功':'失败')+'。按场景改条件后重算，沿用可简写{"use":1}。':(hints.cue?'留意'+hints.cue+'。':''),
+        preview?'首项预判'+preview.total+'对'+preview.dc+(preview.success?'成功':'失败')+'，改则重算，沿用填use:1。':(hints.cue?'留意'+hints.cue+'。':''),
         (inline?'正文末附一条：<!--LR-'+turn.token+' '+example+' -->':'例：'+example)+
             (preview?.negotiation?' 沿用填use:1，不抄骰点；改判用checks写goal，免检用skip。附时间和变化。':' 免检用skip写原因。')
     ];
@@ -215,6 +219,7 @@ function normalizeCheck(c,scope,i) {
     if (!goal && rule) throw Error('第'+(i+1)+'项检定缺少目标 goal');
     const dc=typeof c.dc==='string' && Object.hasOwn(levels,c.dc.trim()) ? scope.house.dc[levels[c.dc.trim()]] : c.dc;
     return {...c,goal,kind,dc,attribute,page,module:c.module??rule?.id,who:c.who??'玩家',
+        ...(Object.hasOwn(c,'x') && (typeof c.who!=='string'||!c.who.trim())?{missingActor:true,who:'玩家'}:{}),
         basis:c.basis||[attribute,c.skill].filter(Boolean).join('、')||'按本楼目标与难度'};
 }
 
@@ -252,7 +257,11 @@ export function readPlan(raw,scope,preview) {
     let plan=parsePlan(raw);
     if (plan.use!==undefined) {
         if(!preview)throw Error('无法沿用首项预判，本楼没有可用预判');
-        plan=negotiationReceipt(plan,preview);
+        if(plan.use===1 && !plan.goal && !plan.skip && plan.dc==null && Array.isArray(plan.checks) &&
+            plan.checks.length && plan.checks.every(q=>Array.isArray(q?.x))){
+            plan={...plan,checks:[preview,...plan.checks]};
+            delete plan.use;
+        }else plan=negotiationReceipt(plan,preview);
     }
     if(plan.use!==undefined){
         if(plan.use!==1)throw Error('无法沿用首项预判，use 应为数字 1');
