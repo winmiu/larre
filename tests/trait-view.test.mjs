@@ -244,20 +244,20 @@ test('panel follows newest actual actor until manually selected, and separates s
     class Element extends EventTarget {
         constructor(tag){super();this.tag=tag;this.children=[];}
         append(...children){this.children.push(...children);}
-        replaceChildren(...children){this.children=children;if(this.tag==='select')this.value=children[0]?.value;}
+        replaceChildren(...children){this.children=children;}
         setAttribute(){}
         contains(){return false;}
         all(){return [this,...this.children.flatMap(child=>child.all())];}
     }
     globalThis.document={createElement:tag=>new Element(tag)};
-    globalThis.Option=class extends Element{constructor(name,value){super('option');this.value=value;}};
-    t.after(()=>{delete globalThis.document;delete globalThis.Option;});
+    t.after(()=>{delete globalThis.document;});
     const p=player(),q=player(2),s=player(3),f=s.extra.larreDiceFloorV2;
     const c=ctx(p,reply(p)),panel=new Element('section');
     const refresh=bindPersonality({querySelector:()=>panel},()=>c,()=>true);
     const text=()=>panel.all().map(el=>el.textContent).join(' ');
     refresh();
-    const select=panel.all().find(e=>e.tag==='select');
+    const select=panel.all().find(e=>e.className==='lr-choice');
+    assert.equal(select.textContent,'沈云');
     assert.equal(select.value,'沈云');
     c.chat.push(q,reply(q,'徐青'));
     refresh();

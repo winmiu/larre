@@ -1,3 +1,4 @@
+import {setChoice,setChoices} from './choice.js';
 import {guidance,houseRules,validScale} from './house-rules.js';
 import {RULES} from './rpg-rules.js';
 
@@ -53,16 +54,17 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
     const ready=()=>owner && owner===profile() && !busy();
     const chosen=()=>schemes(settings()).find(s=>s.name===list.value);
     let owner,stored,draft,confirmation='',dirty=false;
-    field.add(new Option('通用 · 何时检定','general'));
-    for(const {label,id} of RULES)field.add(new Option(label,id));
+    setChoices(field,'选择条目',[['general','通用 · 何时检定'],...RULES.map(({id,label})=>[id,label])]);
+    setChoices(q('tie'),'d20 对抗平手',[['defender','防守方胜'],['actor','行动方胜']]);
+    setChoices(q('natural'),'自然骰面',[['auto','20 必成，1 必败'],['total','一律按总值']]);
 
     function showText() { text.value=draft[field.value]??guidance[field.value]; }
     function fill(rules) {
         for(const k of ['odds','dc'])q(k).value=rules[k].join(' ');
         q('situational').value=rules.situational;
         q('difficulty').value=rules.difficulty;
-        q('tie').value=rules.actorWinsTies?'actor':'defender';
-        q('natural').value=rules.natural?'auto':'total';
+        setChoice(q('tie'),rules.actorWinsTies?'actor':'defender');
+        setChoice(q('natural'),rules.natural?'auto':'total');
         note.value=rules.note;draft={...rules.guidance};showText();
         status.textContent='';dirty=false;confirmation='';
     }
@@ -95,9 +97,11 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
     }
     function refreshList(name='') {
         const cfg=settings();
-        list.replaceChildren(new Option(schemes(cfg).length?'选择已保存方案':'还没有方案，可在下方另存',''));
-        for(const s of schemes(cfg))list.add(new Option((s.name===cfg.defaultRuleScheme?'默认 · ':'')+s.name,s.name));
-        list.value=name;showSelection();
+        const saved=schemes(cfg);
+        setChoices(list,'选择方案',[['',saved.length?'选择已保存方案':'还没有方案，可在下方另存'],
+            ...saved.map(s=>[s.name,(s.name===cfg.defaultRuleScheme?'默认 · ':'')+s.name])],name);
+        list.disabled=!saved.length;
+        showSelection();
     }
     function confirmChange(action,message) {
         if(confirmation===action){confirmation='';return true;}
@@ -173,7 +177,7 @@ export function bindHouseRules(root,{profile,settings,save,busy,refreshWeights,r
         box.hidden=!p;
         if(owner!==p || stored!==p?.houseRules) {
             if(owner!==p) {
-                box.open=false;field.value='general';
+                box.open=false;setChoice(field,'general');
                 for(const details of box.querySelectorAll('details'))details.open=false;
             }
             owner=p;stored=p?.houseRules;

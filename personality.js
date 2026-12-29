@@ -1,3 +1,4 @@
+import {setChoices} from './choice.js';
 import {traitRates,setRate,checkText} from './trait-check.js';
 import {castFor,isScenario,localNames} from './cast.js';
 import {cardMeters,mainName,named} from './scene-data.js';
@@ -288,8 +289,7 @@ export function bindPersonality(root,context,larre=()=>false){
         if(cls)node.className=cls;
         return node;
     };
-    const select=el('select','');
-    select.setAttribute('aria-label','查看人物性格');
+    const select=el('button','');
     const head=el('div','','lr-trait-head'),body=el('div','');
     const count=el('small','');
     const currentTurn=el('div','','lr-trait-current');
@@ -464,14 +464,13 @@ export function bindPersonality(root,context,larre=()=>false){
         const target=rpg?rpgTraitView(ctx).target:undefined;
         if(key!==chatKey || (target && ctx.chat?.findLast(m=>m?.is_user)!==manualPlayer))manual='';
         chatKey=key;people=personalityList(ctx,rpg,target);
-        select.replaceChildren(...people.map(p=>new Option(p.who,p.who)));
         head.hidden=!people.length;
         let preferred=previous;
         if(rpg){
             const latest=people.reduce((best,p)=>(p.rows.at(-1)?.floor??0)>(best?.rows.at(-1)?.floor??0)?p:best,null);
             preferred=people.some(p=>p.who===manual)?manual:target??latest?.who??previous;
         }
-        if(people.some(p=>p.who===preferred))select.value=preferred;
+        setChoices(select,'查看人物性格',people.map(p=>[p.who,p.who]),preferred);
         draw();
     }
     return refresh;

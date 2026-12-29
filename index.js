@@ -1,3 +1,4 @@
+import {closeChoices,setChoice,setChoices} from './choice.js';
 import { rollD100 } from './engine.js';
 import { DEFAULT_DICE, MAX_DICE, floorDice } from './scene-check.js';
 import { beginRun, logSettlement } from './run-log.js';
@@ -246,6 +247,7 @@ function clearInjection() {
 }
 
 function chatChanged() {
+    closeChoices();
     judgeJob?.abort();
     finishPending();
     clearInjection();
@@ -919,7 +921,7 @@ function customize(cfg) {
     profile.customProfile = { events: clone(profile.events), reactions: clone(profile.reactions) };
     profile.activePreset = 'custom';
     const sel = root?.querySelector('#lr-preset');
-    if (sel) sel.value = 'custom';
+    if (sel) setChoice(sel,'custom');
     persistRules();
 }
 function applyPreset(value) {
@@ -1009,7 +1011,7 @@ function renderRows() {
         target.replaceChildren(...profile[kind].map(row => rowDom(kind, row, cfg)));
     }
     const sel = root.querySelector('#lr-preset');
-    if (sel) sel.value = profile.activePreset;
+    if (sel) setChoice(sel,profile.activePreset);
     updatePercentages();
 }
 
@@ -1121,11 +1123,10 @@ function renderJudgeControls() {
     root.querySelector('#lr-judge-options').hidden = !enabled;
     const select = root.querySelector('#lr-judge-profile');
     const saved = cfg.judgeRoute === 'profile' ? 'profile:' + cfg.judgeProfileId : cfg.judgeRoute;
-    const options = [new Option('跟随主 API','main'),new Option('独立 API','custom')];
-    for (const p of supportedProfiles(context())) options.push(new Option('酒馆连接 · ' + p.name, 'profile:' + p.id));
-    if (!options.some(o => o.value === saved)) options.push(new Option('已选连接不可用', saved));
-    select.replaceChildren(...options);
-    select.value = saved;
+    const options = [['main','跟随主 API'],['custom','独立 API']];
+    for (const p of supportedProfiles(context())) options.push(['profile:' + p.id,'酒馆连接 · ' + p.name]);
+    if (!options.some(([key]) => key === saved)) options.push([saved,'已选连接不可用']);
+    setChoices(select,'裁判 API',options,saved);
     const custom = enabled && cfg.judgeRoute === 'custom';
     root.querySelector('#lr-judge-fields').hidden = !custom;
     const address = root.querySelector('#lr-judge-address'), model = root.querySelector('#lr-judge-model'), key = root.querySelector('#lr-judge-key');
@@ -1206,7 +1207,7 @@ function buildUI() {
           <label class="lr-onbar">本局启用<span class="lr-switch"><input id="lr-enabled" type="checkbox"><span aria-hidden="true"></span></span></label>
           <label class="lr-onbar">显示悬浮球<span class="lr-switch"><input id="lr-show-ball" type="checkbox" checked><span aria-hidden="true"></span></span></label>
           </div>
-          <div class="lr-presets"><label for="lr-mode">本局玩法</label><select id="lr-mode"><option value="classic">经典公平骰 · d100</option><option value="plus">larre 跑团 · d20</option></select></div>
+          <div class="lr-presets"><label for="lr-mode">本局玩法</label><button type="button" id="lr-mode"></button></div>
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-check-settings"><summary>检定上限<small>每楼检定次数</small></summary>
                 <label class="lr-limit">每楼检定上限 <input id="lr-dice-limit" type="number" min="1" max="${MAX_DICE}" step="1" inputmode="numeric" aria-describedby="lr-limit-help"></label>
                 <p class="lr-help" id="lr-limit-help">限制一楼可安排几项检定。优势或对抗一项可用多颗骰，实际用量见「骰子统计」。修改从新楼或手动重掷起生效。</p>
@@ -1214,7 +1215,7 @@ function buildUI() {
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-connection"><summary>独立裁判<small>随正文判定</small></summary>
             <div class="lr-onbar"><label for="lr-judge-on">启用独立裁判</label><label class="lr-switch"><input id="lr-judge-on" type="checkbox" aria-label="启用独立裁判"><span></span></label></div>
             <p class="lr-help">开启后每个新楼会额外请求一次裁判，同楼沿用结果。</p>
-            <div id="lr-judge-options" hidden><div class="lr-presets"><label for="lr-judge-profile">裁判 API</label><select id="lr-judge-profile"></select></div>
+            <div id="lr-judge-options" hidden><div class="lr-presets"><label for="lr-judge-profile">裁判 API</label><button type="button" id="lr-judge-profile"></button></div>
               <div id="lr-judge-fields" hidden>
                 <label>接口地址<input type="url" id="lr-judge-address" placeholder="https://example.com/v1" spellcheck="false"></label>
                 <label>模型名<input type="text" id="lr-judge-model" spellcheck="false"></label>
@@ -1230,7 +1231,7 @@ function buildUI() {
           </details>
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-house-rules"><summary>规则与方案<small>难度、成功率、约定</small></summary>
             <fieldset><legend>跨卡方案</legend>
-              <label>选择方案（选中即套用）<select id="lr-schemes"></select></label>
+              <label>选择方案（选中即套用）<button type="button" id="lr-schemes"></button></label>
               <div class="lr-rule-actions">
                 <button type="button" class="lr-btn" id="lr-scheme-apply">重新套用</button>
                 <button type="button" class="lr-btn" id="lr-scheme-default">设为新聊天默认</button>
@@ -1258,12 +1259,12 @@ function buildUI() {
               <small>五档从低到高，填 1 到 80，用空格隔开。</small>
               <label>d20 普通行动难度修正<input id="lr-difficulty" type="number" min="-10" max="10" step="1" required></label>
               <small>负数更容易，正数更难。默认 0，可填 −10 到 10。</small>
-              <label>d20 对抗平手<select id="lr-tie"><option value="defender">防守方胜</option><option value="actor">行动方胜</option></select></label>
-              <label>自然骰面<select id="lr-natural"><option value="auto">20 必成，1 必败</option><option value="total">一律按总值</option></select></label>
+              <label>d20 对抗平手<button type="button" id="lr-tie"></button></label>
+              <label>自然骰面<button type="button" id="lr-natural"></button></label>
               </details>
               <details class="lr-list"><summary>通用 RPG 规则</summary>
                 <small>可直接改写内置规则。通用条目每楼生效，分类条目按启用范围和本楼内容选用。留空恢复该条默认值。</small>
-                <label>选择条目<select id="lr-guidance-key"></select></label>
+                <label>选择条目<button type="button" id="lr-guidance-key"></button></label>
                 <label>判定规则<textarea id="lr-guidance" rows="4" maxlength="240"></textarea></label>
                 <button type="button" class="lr-btn" id="lr-guidance-reset">还原本条</button>
               </details>
@@ -1275,7 +1276,7 @@ function buildUI() {
             </fieldset>
           </details>
           <details class="lr-drawer lr-group" name="larre-settings" id="lr-weights"><summary>事件与反应<small>预设、权重</small></summary>
-            <div class="lr-presets"><label for="lr-preset">本聊天预设</label><select id="lr-preset"><option value="balanced">公平中立</option><option value="slice">生活日常</option><option value="dynamic">变化较多</option><option value="custom">自定义</option></select></div>
+            <div class="lr-presets"><label for="lr-preset">本聊天预设</label><button type="button" id="lr-preset"></button></div>
             <p class="lr-help">权重自动保存到本局。下一楼或手动重掷时生效。</p>
             <details class="lr-list"><summary>事件走向</summary><div id="lr-events-rows" class="lr-rows"></div><button id="lr-add-events" class="lr-btn" type="button">添加事件</button></details>
             <details class="lr-list"><summary>NPC 反应</summary><div id="lr-reactions-rows" class="lr-rows"></div><button id="lr-add-reactions" class="lr-btn" type="button">添加反应</button></details>
@@ -1288,6 +1289,9 @@ function buildUI() {
         </div>
       </details>`;
 
+    setChoices(root.querySelector('#lr-preset'),'本聊天预设',[
+        ['balanced','公平中立'],['slice','生活日常'],['dynamic','变化较多'],['custom','自定义']
+    ]);
     entry = createFloatingEntry(root, updateScope, floorBusy);
     root.closest('#lr-settings-dialog').querySelector('#lr-theme').addEventListener('click',()=>{
         const cfg=initSettings();
@@ -1476,6 +1480,7 @@ export function onActivate() {
 export function onEnable() { extensionActive = true; onActivate(); init(); }
 export function onDisable() {
     extensionActive = false;
+    closeChoices();
     entry?.close();
     judgeJob?.abort(); finishPending(); clearInjection(); updateScope();
 }

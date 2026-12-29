@@ -1,3 +1,4 @@
+import {setChoices} from './choice.js';
 import {attributes,playerName} from './rpg-dossier.js';
 import {statRanges} from './rpg-engine.js';
 import {levelInfo,skillRank} from './rpg-rules.js';
@@ -28,7 +29,7 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         '<div class="lr-stats-body">',
         '<label class="lr-growth-switch">自动成长 · 本局全员<input type="checkbox" role="switch" id="lr-auto-growth"></label>',
         '<p id="lr-growth-note"></p>',
-        '<label class="lr-actor">当前人物<select id="lr-actor"></select></label>',
+        '<label class="lr-actor">当前人物<button type="button" id="lr-actor"></button></label>',
         '<input id="lr-actor-name" aria-label="新人物名" maxlength="64" placeholder="输入剧情中的人物名" hidden>',
         '<p id="lr-stat-route"></p>',
         '<details open><summary>基础属性 <small>1–100</small></summary><div id="lr-attributes" class="lr-stat-grid"></div></details>',
@@ -53,7 +54,7 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
     const actor=q('#lr-actor'),custom=q('#lr-actor-name'),status=q('#lr-stat-status');
     const growth=q('#lr-auto-growth');
     const apply=q('#lr-stat-save'),cancel=q('#lr-stat-cancel'),skills=q('#lr-skills');
-    let session,lastProfile,rows,inputs=[],saving=false;
+    let session,lastProfile,rows,actors,inputs=[],saving=false;
     const revision=(context,p)=>(context.chatMetadata?.[statsKey]??p[statsKey])?.revision??0;
     const isDirty=ref=>ref.input.value!==ref.initial || ref.input.validity.badInput;
     const dirty=()=>inputs.filter(isDirty);
@@ -67,17 +68,16 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         if(e.key==='Escape'){e.stopPropagation();e.preventDefault();if(!saving)close();}
     });
     function control(field,name,original,skillName) {
-        const input=element(field==='技能'?'select':'input');
+        const input=element(field==='技能'?'button':'input');
         const [min,max]=statRanges[field];
         if(field==='技能'){
-            input.add(new Option('—',''));
-            for(const n of [0,2,4,6,8])input.add(new Option(plus(n),String(n)));
+            setChoices(input,'技能基础',[['','—'],...[0,2,4,6,8].map(n=>[String(n),plus(n)])],original??'');
         }else {
             input.type='number';input.min=min;input.max=max;input.step=1;
             input.inputMode='numeric';input.placeholder=field==='属性'?'10':'—';
+            input.value=original??'';
         }
         input.dataset.field=field;input.dataset.name=name;
-        input.value=original??'';
         inputs.push({input,field,name,initial:input.value,skillName});
         return input;
     }
@@ -150,11 +150,12 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         growth.checked=p.autoGrowth!==false;
         session={p,state,player,revision:revision(context,p),growth:growth.checked};
         saved.textContent='';
-        actor.disabled=false;actor.replaceChildren(new Option('玩家 · '+player,player));
-        const names=new Set([context.name2 || context.characters?.[context.characterId]?.name,
-            ...actorStats(state,player).map(e=>playerName(e.who,player))]);
-        for(const name of names)if(name && name!==player)actor.add(new Option(name,name));
-        actor.add(new Option('＋ 其他人物',''));
+        actor.disabled=false;
+        actors=new Set([player,context.name2 || context.characters?.[context.characterId]?.name,
+            ...actorStats(state,player).map(e=>playerName(e.who,player))].filter(Boolean));
+        const choices=Array.from(actors,name=>[name,name===player?'玩家 · '+name:name]);
+        choices.push(['','＋ 其他人物']);
+        setChoices(actor,'当前人物',choices);
         q('#lr-stat-route').textContent=(!enabled()?'本局尚未启用。':'')+(p.rpgMode==='plus'?
             '跑团按属性和熟练加值结算。':'经典骰参考手动数值，自动成长仅用于跑团。');
         draw();
@@ -171,7 +172,7 @@ export function bindStats(root,{ctx,profile,turn,save,changed,enabled,busy}) {
         if(!current || saving || busy() || profile()!==current.p)return;
         try {
             const {p,player,state}=current, who=actor.value||custom.value.trim();
-            if(!who || (!actor.value && [...actor.options].some(o=>o.value===playerName(who,player))))
+            if(!who || (!actor.value && actors.has(playerName(who,player))))
                 throw Error('请填写新人物名，已有的人物可从上方选择。');
             if(revision(context,p)!==current.revision || characterState(context,p).head!==state.head || playerFor(context,p)!==player)
                 throw Error('本局数值已更新，请重新打开窗口再修改。');

@@ -1,3 +1,4 @@
+import {setChoice,setChoices} from './choice.js';
 import {recoverable,recoverFloor} from './recover.js';
 import {visibleState} from './scene-data.js';
 import {bindHouseRules} from './rule-manager.js';
@@ -140,6 +141,7 @@ export function setupCampaignPanel(root, handlers) {
     const renderHouseRules = bindHouseRules(root,handlers);
     const controls = root.querySelector('#lr-campaign');
     const mode = root.querySelector('#lr-mode');
+    setChoices(mode,'本局玩法',[['classic','经典公平骰 · d100'],['plus','larre 跑团 · d20']]);
     const rules = root.querySelector('#lr-rules');
     const outcomes = root.querySelector('#lr-outcomes');
     const last = root.querySelector('#lr-last');
@@ -214,7 +216,7 @@ export function setupCampaignPanel(root, handlers) {
             input.checked=selected.includes(input.dataset.page);
             input.disabled=!p || locked;
         }
-        mode.value = p?.rpgMode ?? 'classic';
+        setChoice(mode,p?.rpgMode ?? 'classic');
         mode.disabled = !p || busy();
         controls.hidden = mode.value !== 'plus';
         outcomes.replaceChildren();
