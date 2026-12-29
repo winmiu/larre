@@ -483,10 +483,23 @@
 #lr-settings-dialog[data-lr-theme] #larre-root .lr-record-table td::before { color:var(--lr-note); }
 #lr-settings-dialog[data-lr-theme] #larre-root :is(.lr-tabs button[aria-selected=true],.lr-app-grid i),
 #lr-stats[data-lr-theme] :is(header,footer) { background:var(--lr-tint); }
+/* Host themes can paint form groups and their captions independently of the controls. */
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-settings,
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-settings :is(details,fieldset),
+#lr-stats[data-lr-theme] details {
+  background:var(--lr-paper) !important; box-shadow:none !important;
+}
+#lr-settings-dialog[data-lr-theme] #larre-root .lr-settings :is(legend,summary,label,small,.lr-help,[role=status]),
+#lr-stats[data-lr-theme] :is(summary,label,small) {
+  background:transparent !important; box-shadow:none !important;
+}
 :is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :is(input:not([type=checkbox]),select,option,textarea),
 #lr-settings-dialog[data-lr-theme] #larre-root .lr-btn:not(.lr-edit-stats),
 #lr-stats[data-lr-theme] button {
   background:var(--lr-control) !important; border-color:var(--lr-edge);
+}
+:is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :is(input:not([type=checkbox]),select,option,textarea) {
+  box-shadow:none !important; caret-color:var(--lr-ink);
 }
 :is(#lr-settings-dialog,#lr-stats)[data-lr-theme] :is(input,textarea)::placeholder {
   color:var(--lr-note) !important; -webkit-text-fill-color:var(--lr-note) !important; opacity:1;
